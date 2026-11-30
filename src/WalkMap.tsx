@@ -6,15 +6,19 @@ import {
   AUTO_SAMPLE_INTERVAL_MS,
   DEFAULT_MAP_CENTER,
   DEFAULT_MAP_ZOOM,
+  GROUND_RAIL_FILTER,
   GROUND_RAIL_LAYER_ID,
   GROUND_RAIL_TIES_LAYER_ID,
   OPENFREEMAP_STYLE_URL,
+  SUBWAY_DETAIL_ZOOM,
+  SUBWAY_RAIL_FILTER,
   SUBWAY_RAIL_LAYER_ID,
+  TUNNEL_RAIL_FILTER,
+  TUNNEL_RAIL_LAYER_ID,
   buildCurrentPointGeoJson,
   buildStartPointGeoJson,
   buildTrackLineGeoJson,
   createAccuracyCircleGeoJson,
-  isRailwayStyleLayer,
   shouldAppendSampledPoint,
   shouldHideBaseStyleLayer,
 } from "./mapUtils";
@@ -57,6 +61,7 @@ export function WalkMap({
   >(null);
   const [isSampling, setIsSampling] = useState(false);
   const [tapAddMode, setTapAddMode] = useState(false);
+  const [currentZoom, setCurrentZoom] = useState(DEFAULT_MAP_ZOOM);
   const [mapStatus, setMapStatus] = useState(
     "OpenFreeMap（移動経路・鉄道網）を読み込み中…"
   );
@@ -186,35 +191,30 @@ export function WalkMap({
       const style = map.getStyle();
       const hasOpenMapTiles = Boolean(style.sources?.openmaptiles);
 
-      // 1. Hide excluded base layers (road oneway/direction arrows, river/waterway markings)
-      //    and gently emphasize base railway lines.
+      // 1. Hide excluded base layers (road oneway/direction arrows, river/waterway markings,
+      //    and base railway line layers so our custom railway layers never double-stack).
       for (const layer of style.layers ?? []) {
-        if (shouldHideBaseStyleLayer(layer.id)) {
+        if (shouldHideBaseStyleLayer(layer.id, layer.type)) {
           try {
             map.setLayoutProperty(layer.id, "visibility", "none");
           } catch {
             // Ignore layers without visibility layout property
           }
-          continue;
-        }
-        if (isRailwayStyleLayer(layer.id, layer.type)) {
-          try {
-            map.setPaintProperty(layer.id, "line-color", "#c2410c");
-          } catch {
-            // Ignore incompatible paint props
-          }
         }
       }
 
-      // 2. Railway network highlight layers (ground rail + dashed subway).
+      // 2. Railway network highlight layers:
+      //    - Ground railway (solid orange + ties)
+      //    - Underground heavy-rail tunnel (dashed orange, distinct from subway)
+      //    - True subway (`subclass == "subway"` only, dashed purple; OpenFreeMap supplies at z14+)
       //    No road direction arrows and no river/waterway highlight layers are added.
       if (hasOpenMapTiles) {
-        const groundRailFilter: maplibregl.FilterSpecification = [
-          "all",
-          ["in", ["get", "class"], ["literal", ["rail", "transit"]]],
-          ["!=", ["get", "subclass"], "subway"],
-          ["!=", ["get", "brunnel"], "tunnel"],
-        ];
+        const groundRailFilter =
+          GROUND_RAIL_FILTER as unknown as maplibregl.FilterSpecification;
+        const tunnelRailFilter =
+          TUNNEL_RAIL_FILTER as unknown as maplibregl.FilterSpecification;
+        const subwayFilter =
+          SUBWAY_RAIL_FILTER as unknown as maplibregl.FilterSpecification;
 
         if (!map.getLayer(GROUND_RAIL_LAYER_ID)) {
           map.addLayer({
@@ -247,15 +247,21 @@ export function WalkMap({
           });
         }
 
-        const subwayFilter: maplibregl.FilterSpecification = [
-          "all",
-          ["in", ["get", "class"], ["literal", ["rail", "transit"]]],
-          [
-            "any",
-            ["==", ["get", "subclass"], "subway"],
-            ["==", ["get", "brunnel"], "tunnel"],
-          ],
-        ];
+        if (!map.getLayer(TUNNEL_RAIL_LAYER_ID)) {
+          map.addLayer({
+            id: TUNNEL_RAIL_LAYER_ID,
+            type: "line",
+            source: "openmaptiles",
+            "source-layer": "transportation",
+            filter: tunnelRailFilter,
+            paint: {
+              "line-color": "#c2410c",
+              "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.8, 14, 3.2],
+              "line-dasharray": [2.5, 2.5],
+              "line-opacity": 0.65,
+            },
+          });
+        }
 
         if (!map.getLayer(SUBWAY_RAIL_LAYER_ID)) {
           map.addLayer({
@@ -266,9 +272,9 @@ export function WalkMap({
             filter: subwayFilter,
             paint: {
               "line-color": "#7c3aed",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.8, 14, 3.6],
-              "line-dasharray": [3, 2.5],
-              "line-opacity": 0.9,
+              "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.2, 14, 3.6, 16, 4.4],
+              "line-dasharray": [3, 2],
+              "line-opacity": 0.92,
             },
           });
         }
@@ -351,6 +357,10 @@ export function WalkMap({
       });
 
       syncGeoJsonSources(map, activeTrackRef.current, null);
+    });
+
+    map.on("zoomend", () => {
+      setCurrentZoom(Number(map.getZoom().toFixed(1)));
     });
 
     map.on("click", (e) => {
@@ -490,6 +500,17 @@ export function WalkMap({
     };
   }, [isSampling]);
 
+  const isSubwayZoomVisible = currentZoom >= 14;
+
+  const handleToggleSubwayZoom = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.easeTo({
+      zoom: isSubwayZoomVisible ? DEFAULT_MAP_ZOOM : SUBWAY_DETAIL_ZOOM,
+      duration: 450,
+    });
+  };
+
   const handleFitBounds = () => {
     const map = mapRef.current;
     if (!map) return;
@@ -578,6 +599,15 @@ export function WalkMap({
         </button>
         <button
           type="button"
+          className={`secondary-button map-tool-btn${isSubwayZoomVisible ? " is-active-tool" : ""}`}
+          aria-pressed={isSubwayZoomVisible}
+          onClick={handleToggleSubwayZoom}
+        >
+          <span aria-hidden="true">🚇 </span>
+          {isSubwayZoomVisible ? "広域スケールに戻す" : "地下鉄を表示（拡大）"}
+        </button>
+        <button
+          type="button"
           className="secondary-button map-tool-btn"
           onClick={handleFitBounds}
         >
@@ -623,10 +653,17 @@ export function WalkMap({
               地上鉄道
             </span>
             <span className="map-legend-item">
+              <span className="map-swatch map-swatch--rail-tunnel" aria-hidden="true" />
+              鉄道（地下区間）
+            </span>
+            <span className="map-legend-item">
               <span className="map-swatch map-swatch--subway" aria-hidden="true" />
-              地下鉄
+              地下鉄{isSubwayZoomVisible ? "" : "（拡大で表示）"}
             </span>
           </div>
+          <p className="map-subway-note">
+            ※ 地下鉄路線は地図データの仕様上、ズーム拡大（z14以上）しないと表示されません（上の「地下鉄を表示（拡大）」ボタンでも切り替えられます）。
+          </p>
         </div>
       )}
 
