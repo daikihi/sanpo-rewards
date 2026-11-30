@@ -25,6 +25,7 @@ import {
   CURRENT_SCHEMA_VERSION,
   GeoPoint,
   PresetPatternId,
+  QuestHandoff,
   QuickPickCategory,
   QuickPickItem,
   RewardRule,
@@ -37,6 +38,11 @@ import {
   getPendingQuickPicks,
 } from "./quickPick";
 import { QuickPickPanel } from "./QuickPickPanel";
+import {
+  QuestImportCandidate,
+  formatQuestDistanceKm,
+} from "./questsSync";
+import { QuestsSyncPanel } from "./QuestsSyncPanel";
 import { WalkChart } from "./WalkChart";
 import { WalkMap } from "./WalkMap";
 
@@ -66,6 +72,8 @@ export function App() {
   );
   const [currentLocation, setCurrentLocation] = useState<GeoPoint | null>(null);
   const [draftTrackPoints, setDraftTrackPoints] = useState<TrackPoint[]>([]);
+  const [draftQuestHandoff, setDraftQuestHandoff] =
+    useState<QuestHandoff | null>(null);
   const [quickPickFocusTrigger, setQuickPickFocusTrigger] = useState(0);
   const quickPickSectionRef = useRef<HTMLElement>(null);
   const walkFormSectionRef = useRef<HTMLElement>(null);
@@ -306,6 +314,73 @@ export function App() {
     setQuickPicks((prev) => prev.filter((q) => q.id !== id));
   };
 
+  const handleAttachQuestToWalk = (
+    walkId: string,
+    candidate: QuestImportCandidate,
+    includeDistanceAndTrack: boolean
+  ) => {
+    const questKm = formatQuestDistanceKm(candidate.handoff.distanceMeters);
+    const updater = (prev: WalkInput[]) =>
+      prev.map((w) => {
+        if (w.id !== walkId) return w;
+        const nextDistance =
+          includeDistanceAndTrack && questKm !== null ? questKm : w.distanceKm;
+        const nextSteps =
+          includeDistanceAndTrack && questKm !== null
+            ? estimateStepsFromKm(questKm)
+            : w.steps;
+        const nextTrack =
+          includeDistanceAndTrack && candidate.trackPoints.length > 0
+            ? candidate.trackPoints
+            : w.trackPoints;
+        return {
+          ...w,
+          distanceKm: nextDistance,
+          steps: nextSteps,
+          trackPoints: nextTrack,
+          questHandoff: candidate.handoff,
+        };
+      });
+
+    if (isSampleMode) {
+      setSampleWalks(updater);
+    } else {
+      setWalks(updater);
+    }
+    setSelectedWalkId(walkId);
+  };
+
+  const handleApplyQuestToDraft = (
+    candidate: QuestImportCandidate,
+    includeDistanceAndTrack: boolean
+  ) => {
+    setDraftQuestHandoff(candidate.handoff);
+    if (includeDistanceAndTrack) {
+      const questKm = formatQuestDistanceKm(candidate.handoff.distanceMeters);
+      if (questKm !== null) {
+        setDistanceKm(questKm);
+        setSteps(estimateStepsFromKm(questKm));
+        setIsStepsManual(false);
+        setPlannedFareYen(estimateFareFromKm(questKm, settings.farePerKmYen));
+        setIsPlannedFareManual(false);
+      }
+      if (candidate.trackPoints.length > 0) {
+        setDraftTrackPoints(candidate.trackPoints);
+        setActiveTrack(candidate.trackPoints);
+      }
+    }
+  };
+
+  const handleDetachQuestFromWalk = (walkId: string) => {
+    const updater = (prev: WalkInput[]) =>
+      prev.map((w) => (w.id === walkId ? { ...w, questHandoff: null } : w));
+    if (isSampleMode) {
+      setSampleWalks(updater);
+    } else {
+      setWalks(updater);
+    }
+  };
+
   const handleApplyLiveRewardSpend = (e: React.FormEvent) => {
     e.preventDefault();
     if (!primaryTargetWalk) return;
@@ -348,7 +423,7 @@ export function App() {
       trackPoints:
         draftTrackPoints.length > 0 ? draftTrackPoints : activeTrack,
       quickPicks: [],
-      questHandoff: null,
+      questHandoff: draftQuestHandoff,
     };
     setWalks((prev) => [newWalk, ...prev]);
     setIsSampleMode(false);
@@ -357,6 +432,7 @@ export function App() {
     setIsStepsManual(false);
     setIsPlannedFareManual(false);
     setDraftTrackPoints([]);
+    setDraftQuestHandoff(null);
   };
 
   const handleIncrementDetour = (walkId: string) => {
@@ -715,6 +791,19 @@ export function App() {
         onCurrentLocationChange={setCurrentLocation}
       />
 
+      <QuestsSyncPanel
+        mode={mode}
+        targetWalks={targetWalks}
+        primaryWalk={primaryTargetWalk}
+        allWalks={activeWalks}
+        rules={rules}
+        summary={summary}
+        draftQuestHandoff={draftQuestHandoff}
+        onAttachToWalk={handleAttachQuestToWalk}
+        onApplyToDraft={handleApplyQuestToDraft}
+        onDetachFromWalk={handleDetachQuestFromWalk}
+      />
+
       <WalkChart
         walks={activeWalks}
         selectedWalkId={selectedWalkId}
@@ -938,6 +1027,12 @@ export function App() {
                         <span className="metric-chip">
                           <span aria-hidden="true">🗺️</span>
                           <span>経路 {w.trackPoints?.length}点</span>
+                        </span>
+                      )}
+                      {w.questHandoff && (
+                        <span className="metric-chip metric-chip--quest">
+                          <span aria-hidden="true">🧭</span>
+                          <span>Quests {w.questHandoff.totalScore}pt</span>
                         </span>
                       )}
                     </div>
