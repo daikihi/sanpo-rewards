@@ -9,10 +9,12 @@ import {
 import { SAMPLE_WALKS } from "./presets";
 import {
   createQuickPickDraft,
+  loadActiveTrack,
   loadQuickPicks,
   loadRules,
   loadSettings,
   loadWalks,
+  saveActiveTrack,
   saveQuickPicks,
   saveRules,
   saveSettings,
@@ -21,10 +23,12 @@ import {
 import {
   AppSettings,
   CURRENT_SCHEMA_VERSION,
+  GeoPoint,
   PresetPatternId,
   QuickPickCategory,
   QuickPickItem,
   RewardRule,
+  TrackPoint,
   WalkInput,
 } from "./types";
 import {
@@ -34,6 +38,7 @@ import {
 } from "./quickPick";
 import { QuickPickPanel } from "./QuickPickPanel";
 import { WalkChart } from "./WalkChart";
+import { WalkMap } from "./WalkMap";
 
 const PATTERN_LABELS: Record<PresetPatternId, string> = {
   instant: "即席ご褒美",
@@ -56,8 +61,14 @@ export function App() {
   const [quickPicks, setQuickPicks] = useState<QuickPickItem[]>(() =>
     loadQuickPicks()
   );
+  const [activeTrack, setActiveTrack] = useState<TrackPoint[]>(() =>
+    loadActiveTrack()
+  );
+  const [currentLocation, setCurrentLocation] = useState<GeoPoint | null>(null);
+  const [draftTrackPoints, setDraftTrackPoints] = useState<TrackPoint[]>([]);
   const [quickPickFocusTrigger, setQuickPickFocusTrigger] = useState(0);
   const quickPickSectionRef = useRef<HTMLElement>(null);
+  const walkFormSectionRef = useRef<HTMLElement>(null);
   const [mode, setMode] = useState<"single" | "cumulative">("single");
   const [selectedWalkId, setSelectedWalkId] = useState<string>(
     () => walks[0]?.id ?? ""
@@ -106,6 +117,10 @@ export function App() {
   useEffect(() => {
     saveQuickPicks(quickPicks);
   }, [quickPicks]);
+
+  useEffect(() => {
+    saveActiveTrack(activeTrack);
+  }, [activeTrack]);
 
   useEffect(() => {
     // React の autoFocus は HTML autofocus 属性を出力しないため、ネイティブ showModal() の初期フォーカス用に付与する
@@ -229,8 +244,29 @@ export function App() {
   };
 
   const handleQuickPickAdd = (category: QuickPickCategory, memo: string) => {
-    const draft = createQuickPickDraft(category, { memo });
+    const draft = createQuickPickDraft(category, {
+      memo,
+      location: currentLocation,
+    });
     setQuickPicks((prev) => [draft, ...prev]);
+  };
+
+  const handleApplyMapDistanceToForm = (
+    measuredKm: number,
+    trackPoints: TrackPoint[]
+  ) => {
+    setDistanceKm(measuredKm);
+    setSteps(estimateStepsFromKm(measuredKm));
+    setIsStepsManual(false);
+    setPlannedFareYen(estimateFareFromKm(measuredKm, settings.farePerKmYen));
+    setIsPlannedFareManual(false);
+    setDraftTrackPoints(trackPoints);
+    walkFormSectionRef.current?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+      block: "start",
+    });
   };
 
   const handleQuickPickConfirm = (params: {
@@ -309,7 +345,8 @@ export function App() {
       durationMinutes: Number(durationMinutes) || 0,
       detourCount: Number(detourCount) || 0,
       schemaVersion: CURRENT_SCHEMA_VERSION,
-      trackPoints: [],
+      trackPoints:
+        draftTrackPoints.length > 0 ? draftTrackPoints : activeTrack,
       quickPicks: [],
       questHandoff: null,
     };
@@ -319,6 +356,7 @@ export function App() {
     setMode("single");
     setIsStepsManual(false);
     setIsPlannedFareManual(false);
+    setDraftTrackPoints([]);
   };
 
   const handleIncrementDetour = (walkId: string) => {
@@ -667,6 +705,16 @@ export function App() {
         </div>
       </section>
 
+      <WalkMap
+        activeTrack={activeTrack}
+        selectedWalkTrack={primaryTargetWalk?.trackPoints ?? []}
+        selectedWalkTitle={primaryTargetWalk?.title}
+        farePerKmYen={settings.farePerKmYen}
+        onChangeActiveTrack={setActiveTrack}
+        onApplyDistanceToForm={handleApplyMapDistanceToForm}
+        onCurrentLocationChange={setCurrentLocation}
+      />
+
       <WalkChart
         walks={activeWalks}
         selectedWalkId={selectedWalkId}
@@ -674,7 +722,11 @@ export function App() {
         onLoadSample={isSampleMode ? undefined : handleEnterSampleMode}
       />
 
-      <section className="panel-card" aria-label="ウォーク記録を追加">
+      <section
+        ref={walkFormSectionRef}
+        className="panel-card"
+        aria-label="ウォーク記録を追加"
+      >
         <h2 className="section-title">
           <span aria-hidden="true">✍️</span>
           <span>さんぽ記録を追加</span>
@@ -882,6 +934,12 @@ export function App() {
                         <span aria-hidden="true">📍</span>
                         <span>寄り道 {w.detourCount}件</span>
                       </span>
+                      {(w.trackPoints?.length ?? 0) >= 2 && (
+                        <span className="metric-chip">
+                          <span aria-hidden="true">🗺️</span>
+                          <span>経路 {w.trackPoints?.length}点</span>
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="walk-log-actions">

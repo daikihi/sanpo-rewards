@@ -1146,6 +1146,148 @@ select:focus-visible {
   color: var(--text-secondary);
 }
 
+/* Walk Map Panel */
+.map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-block-end: 12px;
+}
+
+.map-tool-btn {
+  padding: 7px 13px;
+  font-size: 13px;
+}
+
+.map-tool-btn.is-sampling {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.map-tool-btn.is-active-tool {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+}
+
+.map-canvas-wrap {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-soft);
+}
+
+.map-canvas {
+  inline-size: 100%;
+  block-size: clamp(280px, 46dvb, 420px);
+}
+
+.map-canvas.is-tap-mode {
+  cursor: crosshair;
+}
+
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--surface-soft);
+  border-block-start: 1px solid var(--border-subtle);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.map-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.map-swatch {
+  display: inline-block;
+}
+
+.map-swatch--track {
+  inline-size: 18px;
+  block-size: 4px;
+  border-radius: 999px;
+  background: #1d7a4c;
+}
+
+.map-swatch--start {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 50%;
+  background: #1d7a4c;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px #1d7a4c;
+}
+
+.map-swatch--current {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 50%;
+  background: #1a6994;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px #1a6994;
+}
+
+.map-swatch--rail {
+  inline-size: 18px;
+  block-size: 4px;
+  background: repeating-linear-gradient(
+    90deg,
+    #c2410c 0 6px,
+    #fff7ed 6px 10px
+  );
+  border: 1px solid #c2410c;
+  border-radius: 2px;
+}
+
+.map-swatch--subway {
+  inline-size: 18px;
+  block-size: 0;
+  border-block-start: 3px dashed #7c3aed;
+}
+
+.map-footer-bar {
+  margin-block-start: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.map-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.map-metrics strong {
+  color: var(--text-primary);
+}
+
+.map-apply-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.map-status-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 /* Walk Chart */
 .chart-header {
   display: flex;
