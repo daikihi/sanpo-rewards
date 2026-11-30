@@ -8,9 +8,12 @@ import {
 } from "./calculator";
 import { SAMPLE_WALKS } from "./presets";
 import {
+  createQuickPickDraft,
+  loadQuickPicks,
   loadRules,
   loadSettings,
   loadWalks,
+  saveQuickPicks,
   saveRules,
   saveSettings,
   saveWalks,
@@ -19,9 +22,17 @@ import {
   AppSettings,
   CURRENT_SCHEMA_VERSION,
   PresetPatternId,
+  QuickPickCategory,
+  QuickPickItem,
   RewardRule,
   WalkInput,
 } from "./types";
+import {
+  DRAFT_WALK_TARGET_ID,
+  confirmQuickPick,
+  getPendingQuickPicks,
+} from "./quickPick";
+import { QuickPickPanel } from "./QuickPickPanel";
 import { WalkChart } from "./WalkChart";
 
 const PATTERN_LABELS: Record<PresetPatternId, string> = {
@@ -42,6 +53,11 @@ export function App() {
   const [sampleWalks, setSampleWalks] = useState<WalkInput[]>(SAMPLE_WALKS);
   const [rules] = useState<RewardRule[]>(() => loadRules());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [quickPicks, setQuickPicks] = useState<QuickPickItem[]>(() =>
+    loadQuickPicks()
+  );
+  const [quickPickFocusTrigger, setQuickPickFocusTrigger] = useState(0);
+  const quickPickSectionRef = useRef<HTMLElement>(null);
   const [mode, setMode] = useState<"single" | "cumulative">("single");
   const [selectedWalkId, setSelectedWalkId] = useState<string>(
     () => walks[0]?.id ?? ""
@@ -86,6 +102,10 @@ export function App() {
   useEffect(() => {
     saveSettings(settings);
   }, [settings]);
+
+  useEffect(() => {
+    saveQuickPicks(quickPicks);
+  }, [quickPicks]);
 
   useEffect(() => {
     // React の autoFocus は HTML autofocus 属性を出力しないため、ネイティブ showModal() の初期フォーカス用に付与する
@@ -191,6 +211,63 @@ export function App() {
   const handleSelectWalkFromChart = (walkId: string) => {
     setSelectedWalkId(walkId);
     setMode("single");
+  };
+
+  const pendingQuickPicks = useMemo(
+    () => getPendingQuickPicks(quickPicks),
+    [quickPicks]
+  );
+
+  const handleJumpToPendingQuickPicks = () => {
+    quickPickSectionRef.current?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+      block: "start",
+    });
+    setQuickPickFocusTrigger((n) => n + 1);
+  };
+
+  const handleQuickPickAdd = (category: QuickPickCategory, memo: string) => {
+    const draft = createQuickPickDraft(category, { memo });
+    setQuickPicks((prev) => [draft, ...prev]);
+  };
+
+  const handleQuickPickConfirm = (params: {
+    item: QuickPickItem;
+    amountYen: number;
+    category: QuickPickCategory;
+    memo: string;
+    targetWalkId: string;
+  }) => {
+    const targetList = isSampleMode ? sampleWalks : walks;
+    const result = confirmQuickPick(targetList, params);
+
+    if (params.targetWalkId !== DRAFT_WALK_TARGET_ID) {
+      if (isSampleMode) {
+        setSampleWalks(result.updatedWalks);
+      } else {
+        setWalks(result.updatedWalks);
+      }
+      setSelectedWalkId(params.targetWalkId);
+    }
+
+    if (result.draftRewardDeltaYen > 0) {
+      setRewardSpentYen((prev) => (Number(prev) || 0) + result.draftRewardDeltaYen);
+    }
+    if (result.draftSustenanceDeltaYen > 0) {
+      setSustenanceCostYen(
+        (prev) => (Number(prev) || 0) + result.draftSustenanceDeltaYen
+      );
+    }
+
+    setQuickPicks((prev) =>
+      prev.map((q) => (q.id === params.item.id ? result.confirmedItem : q))
+    );
+  };
+
+  const handleQuickPickDelete = (id: string) => {
+    setQuickPicks((prev) => prev.filter((q) => q.id !== id));
   };
 
   const handleApplyLiveRewardSpend = (e: React.FormEvent) => {
@@ -317,6 +394,27 @@ export function App() {
         </div>
       </header>
 
+      {pendingQuickPicks.length > 0 && (
+        <div className="pending-badge-banner" role="status" aria-live="polite">
+          <div className="pending-badge-text">
+            <span className="pending-badge-count" aria-hidden="true">
+              {pendingQuickPicks.length}
+            </span>
+            <span>
+              <strong>未入力のポチッが {pendingQuickPicks.length} 件</strong>
+              あります。休憩中や帰宅後に金額を確定しましょう。
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleJumpToPendingQuickPicks}
+            className="pending-badge-jump-button"
+          >
+            金額を入力する ↓
+          </button>
+        </div>
+      )}
+
       {isSampleMode && (
         <div className="sample-mode-banner" role="status" aria-live="polite">
           <div className="sample-mode-text">
@@ -435,6 +533,17 @@ export function App() {
           </div>
         </div>
       </section>
+
+      <QuickPickPanel
+        items={quickPicks}
+        walks={activeWalks}
+        defaultTargetWalkId={primaryTargetWalk?.id ?? DRAFT_WALK_TARGET_ID}
+        sectionRef={quickPickSectionRef}
+        focusTrigger={quickPickFocusTrigger}
+        onQuickAdd={handleQuickPickAdd}
+        onConfirm={handleQuickPickConfirm}
+        onDelete={handleQuickPickDelete}
+      />
 
       <section className="section-block" aria-label="ご褒美換算パターン">
         <div className="section-header">
