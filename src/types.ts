@@ -1,6 +1,67 @@
+export const CURRENT_SCHEMA_VERSION = 2;
+export const DEFAULT_FARE_PER_KM_YEN = 65;
+
 export type BasisType = "fare" | "distance";
 export type RoundingMode = "floor" | "round" | "ceil" | "decimal";
 export type PresetPatternId = "instant" | "accumulate" | "distance_linked";
+
+export interface GeoPoint {
+  lat: number;
+  lng: number;
+}
+
+export interface TrackPoint extends GeoPoint {
+  timestamp: string;
+  segmentIndex?: number;
+  accuracyMeters?: number;
+  source?: "manual" | "auto" | "imported" | "sample";
+}
+
+export type QuickPickCategory = "reward" | "sustenance";
+export type QuickPickStatus = "pending" | "confirmed";
+
+export interface QuickPickItem {
+  id: string;
+  category: QuickPickCategory;
+  status: QuickPickStatus;
+  amountYen: number | null;
+  memo: string;
+  createdAt: string;
+  confirmedAt?: string | null;
+  appliedWalkId?: string | null;
+  location?: GeoPoint | null;
+}
+
+export interface QuestRuleSummary {
+  ruleId: string;
+  title: string;
+  scoreDelta: number;
+  bonusCount: number;
+  penaltyCount: number;
+  detail?: string;
+}
+
+export interface QuestHandoff {
+  sourceApp: "sanpo-quests";
+  sessionId: string;
+  importedAt: string;
+  importMethod: "localStorage" | "json" | "text";
+  completedAt?: string | null;
+  difficultyLabel?: string;
+  revealModeLabel?: string;
+  walkModeLabel?: string;
+  baseScore?: number;
+  totalScore: number;
+  refillPenaltyTotal?: number;
+  distanceMeters?: number;
+  ruleSummaries: QuestRuleSummary[];
+  memo: string;
+  rawSummaryText?: string;
+}
+
+export interface AppSettings {
+  farePerKmYen: number;
+}
 
 export interface WalkInput {
   id: string;
@@ -14,6 +75,11 @@ export interface WalkInput {
   steps: number;             // 歩数（歩）
   durationMinutes: number;   // 歩行時間（分）
   detourCount: number;       // 寄り道・発見数（軽量カウント）
+  // v0.2 extensions (optional/nullable for v0.1 backward compatibility)
+  schemaVersion?: number;
+  trackPoints?: TrackPoint[];
+  quickPicks?: QuickPickItem[];
+  questHandoff?: QuestHandoff | null;
 }
 
 export interface RewardRule {

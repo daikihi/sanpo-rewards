@@ -1,11 +1,9 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { estimateStepsFromKm, evaluateRule, summarizeWalks } from "./calculator";
-import { DEFAULT_RULES, SAMPLE_WALKS } from "./presets";
+import { SAMPLE_WALKS } from "./presets";
+import { loadRules, loadWalks, saveRules, saveWalks } from "./storage";
 import { PresetPatternId, RewardRule, WalkInput } from "./types";
 import { WalkChart } from "./WalkChart";
-
-const STORAGE_KEY_WALKS = "ww_reward_sim_walks_v1";
-const STORAGE_KEY_RULES = "ww_reward_sim_rules_v1";
 
 const PATTERN_LABELS: Record<PresetPatternId, string> = {
   instant: "即席ご褒美",
@@ -19,57 +17,11 @@ const PATTERN_ICONS: Record<PresetPatternId, string> = {
   distance_linked: "👟",
 };
 
-function normalizeWalk(raw: Partial<WalkInput>, index: number): WalkInput {
-  const distanceKm = Number(raw.distanceKm) || 0;
-  const steps =
-    typeof raw.steps === "number" && Number.isFinite(raw.steps) && raw.steps >= 0
-      ? Math.round(raw.steps)
-      : estimateStepsFromKm(distanceKm);
-  return {
-    id: typeof raw.id === "string" && raw.id ? raw.id : `walk-loaded-${index}`,
-    date: typeof raw.date === "string" && raw.date ? raw.date : new Date().toISOString().slice(0, 10),
-    title: typeof raw.title === "string" && raw.title ? raw.title : "名称未設定ウォーク",
-    plannedFareYen: Number(raw.plannedFareYen) || 0,
-    actualFareYen: Number(raw.actualFareYen) || 0,
-    sustenanceCostYen: Number(raw.sustenanceCostYen) || 0,
-    rewardSpentYen: Number(raw.rewardSpentYen) || 0,
-    distanceKm,
-    steps,
-    durationMinutes: Number(raw.durationMinutes) || 0,
-    detourCount: Number(raw.detourCount) || 0,
-  };
-}
-
-function loadInitialWalks(): WalkInput[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_WALKS);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((item) => !(typeof item?.id === "string" && item.id.startsWith("sample-")))
-      .map((item, idx) => normalizeWalk(item, idx));
-  } catch {
-    return [];
-  }
-}
-
-function loadInitialRules(): RewardRule[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_RULES);
-    if (!raw) return DEFAULT_RULES;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_RULES;
-  } catch {
-    return DEFAULT_RULES;
-  }
-}
-
 export function App() {
-  const [walks, setWalks] = useState<WalkInput[]>(loadInitialWalks);
+  const [walks, setWalks] = useState<WalkInput[]>(() => loadWalks());
   const [isSampleMode, setIsSampleMode] = useState(false);
   const [sampleWalks, setSampleWalks] = useState<WalkInput[]>(SAMPLE_WALKS);
-  const [rules] = useState<RewardRule[]>(loadInitialRules);
+  const [rules] = useState<RewardRule[]>(() => loadRules());
   const [mode, setMode] = useState<"single" | "cumulative">("single");
   const [selectedWalkId, setSelectedWalkId] = useState<string>(
     () => walks[0]?.id ?? ""
@@ -94,11 +46,11 @@ export function App() {
   const [detourCount, setDetourCount] = useState(2);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_WALKS, JSON.stringify(walks));
+    saveWalks(walks);
   }, [walks]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_RULES, JSON.stringify(rules));
+    saveRules(rules);
   }, [rules]);
 
   useEffect(() => {
