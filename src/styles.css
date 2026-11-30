@@ -620,6 +620,148 @@ select:focus-visible {
   cursor: pointer;
 }
 
+.auto-draft-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--fare-accent);
+  background: var(--fare-soft);
+  border: 1px solid var(--fare-border);
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.form-hint-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.form-draft-preview {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+/* Live Reward Expense Bar */
+.live-reward-bar {
+  background: var(--reward-soft);
+  border: 1.5px solid var(--reward-border);
+  border-radius: 16px;
+  padding: 14px 16px;
+  margin-block-end: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.live-reward-bar-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.live-reward-bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.live-reward-bar-target {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.live-reward-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.quick-amount-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--reward-border);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.quick-chip:hover {
+  background: var(--surface-soft);
+}
+
+.quick-chip.is-active {
+  background: var(--reward-accent);
+  border-color: var(--reward-accent);
+  color: #ffffff;
+}
+
+.live-reward-input-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-reward-input {
+  inline-size: 96px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: end;
+}
+
+.live-reward-unit {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.reward-action-button {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--reward-accent);
+  background: var(--reward-accent);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.12s ease;
+}
+
+.reward-action-button:hover {
+  filter: brightness(0.92);
+}
+
+.reward-action-button:active {
+  transform: translateY(1px);
+}
+
+.live-reward-feedback {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--brand-ink);
+}
+
 .walk-field input {
   inline-size: 100%;
   padding: 8px 10px;

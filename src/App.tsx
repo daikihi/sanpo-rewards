@@ -1,8 +1,27 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { estimateStepsFromKm, evaluateRule, summarizeWalks } from "./calculator";
+import {
+  applyExpenseToWalk,
+  estimateFareFromKm,
+  estimateStepsFromKm,
+  evaluateRule,
+  summarizeWalks,
+} from "./calculator";
 import { SAMPLE_WALKS } from "./presets";
-import { loadRules, loadWalks, saveRules, saveWalks } from "./storage";
-import { PresetPatternId, RewardRule, WalkInput } from "./types";
+import {
+  loadRules,
+  loadSettings,
+  loadWalks,
+  saveRules,
+  saveSettings,
+  saveWalks,
+} from "./storage";
+import {
+  AppSettings,
+  CURRENT_SCHEMA_VERSION,
+  PresetPatternId,
+  RewardRule,
+  WalkInput,
+} from "./types";
 import { WalkChart } from "./WalkChart";
 
 const PATTERN_LABELS: Record<PresetPatternId, string> = {
@@ -22,6 +41,7 @@ export function App() {
   const [isSampleMode, setIsSampleMode] = useState(false);
   const [sampleWalks, setSampleWalks] = useState<WalkInput[]>(SAMPLE_WALKS);
   const [rules] = useState<RewardRule[]>(() => loadRules());
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [mode, setMode] = useState<"single" | "cumulative">("single");
   const [selectedWalkId, setSelectedWalkId] = useState<string>(
     () => walks[0]?.id ?? ""
@@ -33,17 +53,27 @@ export function App() {
   const confirmDialogTitleId = useId();
   const stepsInputId = useId();
   const stepsHintId = useId();
+  const plannedFareInputId = useId();
+  const fareRateInputId = useId();
+  const quickRewardAmountId = useId();
 
   const [title, setTitle] = useState("週末ウォーク");
-  const [plannedFareYen, setPlannedFareYen] = useState(500);
+  const [distanceKm, setDistanceKm] = useState(8.5);
+  const [plannedFareYen, setPlannedFareYen] = useState(() =>
+    estimateFareFromKm(8.5, loadSettings().farePerKmYen)
+  );
+  const [isPlannedFareManual, setIsPlannedFareManual] = useState(false);
   const [actualFareYen, setActualFareYen] = useState(0);
   const [sustenanceCostYen, setSustenanceCostYen] = useState(180);
   const [rewardSpentYen, setRewardSpentYen] = useState(0);
-  const [distanceKm, setDistanceKm] = useState(8.5);
   const [steps, setSteps] = useState(() => estimateStepsFromKm(8.5));
   const [isStepsManual, setIsStepsManual] = useState(false);
   const [durationMinutes, setDurationMinutes] = useState(110);
   const [detourCount, setDetourCount] = useState(2);
+
+  // Live reward expense logger state
+  const [liveRewardAmount, setLiveRewardAmount] = useState<string>("500");
+  const [liveBalanceMessage, setLiveBalanceMessage] = useState<string>("");
 
   useEffect(() => {
     saveWalks(walks);
@@ -52,6 +82,10 @@ export function App() {
   useEffect(() => {
     saveRules(rules);
   }, [rules]);
+
+  useEffect(() => {
+    saveSettings(settings);
+  }, [settings]);
 
   useEffect(() => {
     // React の autoFocus は HTML autofocus 属性を出力しないため、ネイティブ showModal() の初期フォーカス用に付与する
@@ -101,10 +135,46 @@ export function App() {
     return { icon: "🚶", text: "少しずつご褒美をためていこう" };
   }, [activeWalks.length, summary.rewardRemainingYen, summary.distanceKm]);
 
+  const primaryTargetWalk = useMemo(() => {
+    const found = activeWalks.find((w) => w.id === selectedWalkId);
+    return found ?? activeWalks[0] ?? null;
+  }, [activeWalks, selectedWalkId]);
+
+  const draftEstimatedFareYen = useMemo(
+    () => estimateFareFromKm(distanceKm, settings.farePerKmYen),
+    [distanceKm, settings.farePerKmYen]
+  );
+
+  const draftSavedFareYen = useMemo(
+    () => Math.max(0, (Number(plannedFareYen) || 0) - (Number(actualFareYen) || 0)),
+    [plannedFareYen, actualFareYen]
+  );
+
   const handleDistanceChange = (nextDistance: number) => {
     setDistanceKm(nextDistance);
     if (!isStepsManual) {
       setSteps(estimateStepsFromKm(nextDistance));
+    }
+    if (!isPlannedFareManual) {
+      setPlannedFareYen(estimateFareFromKm(nextDistance, settings.farePerKmYen));
+    }
+  };
+
+  const handlePlannedFareChange = (nextFare: number) => {
+    setPlannedFareYen(nextFare);
+    setIsPlannedFareManual(true);
+  };
+
+  const handleResetPlannedFareEstimate = () => {
+    setPlannedFareYen(estimateFareFromKm(distanceKm, settings.farePerKmYen));
+    setIsPlannedFareManual(false);
+  };
+
+  const handleFarePerKmChange = (nextRate: number) => {
+    const clamped = Math.max(1, Math.min(2000, Math.round(Number(nextRate) || 0)));
+    setSettings((prev) => ({ ...prev, farePerKmYen: clamped }));
+    if (!isPlannedFareManual) {
+      setPlannedFareYen(estimateFareFromKm(distanceKm, clamped));
     }
   };
 
@@ -123,6 +193,29 @@ export function App() {
     setMode("single");
   };
 
+  const handleApplyLiveRewardSpend = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!primaryTargetWalk) return;
+    const amount = Math.round(Number(liveRewardAmount) || 0);
+    if (amount <= 0) return;
+
+    const updater = (prev: WalkInput[]) =>
+      prev.map((w) =>
+        w.id === primaryTargetWalk.id ? applyExpenseToWalk(w, "reward", amount) : w
+      );
+
+    if (isSampleMode) {
+      setSampleWalks(updater);
+    } else {
+      setWalks(updater);
+    }
+
+    const nextRemaining = summary.rewardRemainingYen - amount;
+    setLiveBalanceMessage(
+      `「${primaryTargetWalk.title}」にご褒美支出 ${amount.toLocaleString()}円 を反映しました（残余枠：${nextRemaining.toLocaleString()}円）`
+    );
+  };
+
   const handleAddWalk = (e: React.FormEvent) => {
     e.preventDefault();
     const dist = Number(distanceKm) || 0;
@@ -138,12 +231,17 @@ export function App() {
       steps: Math.max(0, Math.round(Number(steps) || 0)),
       durationMinutes: Number(durationMinutes) || 0,
       detourCount: Number(detourCount) || 0,
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      trackPoints: [],
+      quickPicks: [],
+      questHandoff: null,
     };
     setWalks((prev) => [newWalk, ...prev]);
     setIsSampleMode(false);
     setSelectedWalkId(newWalk.id);
     setMode("single");
     setIsStepsManual(false);
+    setIsPlannedFareManual(false);
   };
 
   const handleIncrementDetour = (walkId: string) => {
@@ -362,6 +460,55 @@ export function App() {
           </div>
         </div>
 
+        {primaryTargetWalk && (
+          <form onSubmit={handleApplyLiveRewardSpend} className="live-reward-bar">
+            <div className="live-reward-bar-info">
+              <label htmlFor={quickRewardAmountId} className="live-reward-bar-title">
+                <span aria-hidden="true">🍰</span>
+                <span>ご褒美支出を今すぐ記録（換算カードとリアルタイム連動）</span>
+              </label>
+              <span className="live-reward-bar-target">
+                反映先：{primaryTargetWalk.date}「{primaryTargetWalk.title}」
+              </span>
+            </div>
+            <div className="live-reward-bar-controls">
+              <div className="quick-amount-chips" role="group" aria-label="よく使うご褒美金額">
+                {[300, 500, 800, 1000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={`quick-chip${Number(liveRewardAmount) === preset ? " is-active" : ""}`}
+                    onClick={() => setLiveRewardAmount(String(preset))}
+                  >
+                    {preset.toLocaleString()}円
+                  </button>
+                ))}
+              </div>
+              <div className="live-reward-input-group">
+                <input
+                  id={quickRewardAmountId}
+                  type="number"
+                  min={1}
+                  step={10}
+                  value={liveRewardAmount}
+                  onChange={(e) => setLiveRewardAmount(e.target.value)}
+                  className="live-reward-input"
+                  aria-label="ご褒美に使った金額（円）"
+                />
+                <span className="live-reward-unit">円</span>
+                <button type="submit" className="reward-action-button">
+                  使った分を反映
+                </button>
+              </div>
+            </div>
+            {liveBalanceMessage && (
+              <p className="live-reward-feedback" role="status" aria-live="polite">
+                {liveBalanceMessage}
+              </p>
+            )}
+          </form>
+        )}
+
         <div className="rules-grid">
           {evaluatedRules.map(({ rule, displayValue, integerUnits, remainderToNext }) => {
             const maxStep = rule.unitAmount > 0 ? rule.unitAmount : 1;
@@ -429,12 +576,48 @@ export function App() {
             <input value={title} onChange={(e) => setTitle(e.target.value)} />
           </label>
           <label className="walk-field">
-            <span className="walk-field-label">想定運賃（円）</span>
+            <span className="walk-field-label">距離（km）</span>
             <input
+              type="number"
+              step="0.1"
+              min={0}
+              value={distanceKm}
+              onChange={(e) => handleDistanceChange(Number(e.target.value))}
+            />
+          </label>
+          <div className="walk-field">
+            <div className="walk-field-label walk-field-label--with-action">
+              <label htmlFor={plannedFareInputId}>想定運賃（円）</label>
+              {isPlannedFareManual ? (
+                <button
+                  type="button"
+                  className="inline-reset-link"
+                  onClick={handleResetPlannedFareEstimate}
+                >
+                  目安に戻す（{draftEstimatedFareYen.toLocaleString()}円）
+                </button>
+              ) : (
+                <span className="auto-draft-tag">距離から自動下書き</span>
+              )}
+            </div>
+            <input
+              id={plannedFareInputId}
               type="number"
               min={0}
               value={plannedFareYen}
-              onChange={(e) => setPlannedFareYen(Number(e.target.value))}
+              onChange={(e) => handlePlannedFareChange(Number(e.target.value))}
+            />
+          </div>
+          <label className="walk-field" htmlFor={fareRateInputId}>
+            <span className="walk-field-label">1kmあたり換算単価（円/km）</span>
+            <input
+              id={fareRateInputId}
+              type="number"
+              min={1}
+              max={2000}
+              step={5}
+              value={settings.farePerKmYen}
+              onChange={(e) => handleFarePerKmChange(Number(e.target.value))}
             />
           </label>
           <label className="walk-field">
@@ -462,16 +645,6 @@ export function App() {
               min={0}
               value={rewardSpentYen}
               onChange={(e) => setRewardSpentYen(Number(e.target.value))}
-            />
-          </label>
-          <label className="walk-field">
-            <span className="walk-field-label">距離（km）</span>
-            <input
-              type="number"
-              step="0.1"
-              min={0}
-              value={distanceKm}
-              onChange={(e) => handleDistanceChange(Number(e.target.value))}
             />
           </label>
           <div className="walk-field">
@@ -519,9 +692,16 @@ export function App() {
             <button type="submit" className="primary-button">
               <span aria-hidden="true">＋ </span>記録を追加する
             </button>
-            <span id={stepsHintId} className="form-hint">
-              ※ 歩数は距離から自動計算（1km ≈ 1,400歩）されます。手入力での修正もできます。
-            </span>
+            <div className="form-hint-group">
+              <span className="form-draft-preview">
+                浮いた交通費の下書き目安：<strong>{draftSavedFareYen.toLocaleString()} 円</strong>
+                （想定 {Number(plannedFareYen || 0).toLocaleString()}円 − 実支払{" "}
+                {Number(actualFareYen || 0).toLocaleString()}円）
+              </span>
+              <span id={stepsHintId} className="form-hint">
+                ※ 想定運賃（1km ≈ {settings.farePerKmYen}円）と歩数（1km ≈ 1,400歩）は距離から自動下書きされ、手入力で微調整できます。
+              </span>
+            </div>
           </div>
         </form>
       </section>
