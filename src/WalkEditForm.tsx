@@ -45,6 +45,7 @@ export function WalkEditForm({
   const titleId = useId();
   const memoId = useId();
   const plannedFareId = useId();
+  const plannedFareHintId = useId();
   const actualFareId = useId();
   const sustenanceId = useId();
   const sustenanceHintId = useId();
@@ -55,10 +56,16 @@ export function WalkEditForm({
   const detourId = useId();
   const errorSummaryId = useId();
 
+  const initialEstimatedFare = estimateFareFromKm(walk.distanceKm, farePerKmYen);
+
   const [title, setTitle] = useState(walk.title);
   const [memo, setMemo] = useState(walk.memo ?? walk.questHandoff?.memo ?? "");
+  const [distanceText, setDistanceText] = useState(String(walk.distanceKm));
   const [plannedFareText, setPlannedFareText] = useState(
-    String(walk.plannedFareYen)
+    String(walk.needsCostReview ? initialEstimatedFare : walk.plannedFareYen)
+  );
+  const [isPlannedFareManual, setIsPlannedFareManual] = useState(
+    () => !walk.needsCostReview && walk.plannedFareYen !== initialEstimatedFare
   );
   const [actualFareText, setActualFareText] = useState(
     String(walk.actualFareYen)
@@ -69,7 +76,6 @@ export function WalkEditForm({
   const [rewardSpentText, setRewardSpentText] = useState(
     String(walk.rewardSpentYen)
   );
-  const [distanceText, setDistanceText] = useState(String(walk.distanceKm));
   const [durationText, setDurationText] = useState(
     String(walk.durationMinutes)
   );
@@ -78,7 +84,11 @@ export function WalkEditForm({
 
   const parsedDistance = parseNonNegNumber(distanceText) ?? walk.distanceKm;
   const estimatedFareYen = estimateFareFromKm(parsedDistance, farePerKmYen);
-  const previewPlanned = parseNonNegNumber(plannedFareText) ?? 0;
+  const effectivePlannedFareText = isPlannedFareManual
+    ? plannedFareText
+    : String(estimatedFareYen);
+
+  const previewPlanned = parseNonNegNumber(effectivePlannedFareText) ?? 0;
   const previewActual = parseNonNegNumber(actualFareText) ?? 0;
   const previewSustenance = parseNonNegNumber(sustenanceText) ?? 0;
   const previewRewardSpent = parseNonNegNumber(rewardSpentText) ?? 0;
@@ -87,10 +97,33 @@ export function WalkEditForm({
 
   const warpCount = walk.questHandoff?.warpSegmentCount ?? 0;
 
+  const handleDistanceChange = (nextText: string) => {
+    setDistanceText(nextText);
+    setValidationError("");
+    if (!isPlannedFareManual) {
+      const nextDist = parseNonNegNumber(nextText);
+      if (nextDist !== null) {
+        setPlannedFareText(String(estimateFareFromKm(nextDist, farePerKmYen)));
+      }
+    }
+  };
+
+  const handlePlannedFareChange = (nextText: string) => {
+    setPlannedFareText(nextText);
+    setIsPlannedFareManual(true);
+    setValidationError("");
+  };
+
+  const handleResetPlannedFareAuto = () => {
+    setPlannedFareText(String(estimatedFareYen));
+    setIsPlannedFareManual(false);
+    setValidationError("");
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const planned = parseNonNegNumber(plannedFareText);
+    const planned = parseNonNegNumber(effectivePlannedFareText);
     const actual = parseNonNegNumber(actualFareText);
     const sustenance = parseNonNegNumber(sustenanceText);
     const rewardSpent = parseNonNegNumber(rewardSpentText);
@@ -107,7 +140,9 @@ export function WalkEditForm({
       duration === null ||
       detour === null
     ) {
-      setValidationError("金額・距離・時間・寄り道数は 0 以上の数値で入力してください。");
+      setValidationError(
+        "金額・距離・時間・寄り道数は 0 以上の数値で入力してください。"
+      );
       return;
     }
 
@@ -168,18 +203,36 @@ export function WalkEditForm({
           </div>
 
           <div className="walk-edit-field">
+            <label htmlFor={distanceId} className="walk-field-label">
+              距離（km）
+            </label>
+            <input
+              id={distanceId}
+              name="distanceKm"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="0.1"
+              value={distanceText}
+              onChange={(e) => handleDistanceChange(e.target.value)}
+              enterKeyHint="next"
+            />
+          </div>
+
+          <div className="walk-edit-field">
             <div className="walk-field-label walk-field-label--with-action">
               <label htmlFor={plannedFareId}>想定運賃（円）</label>
-              <button
-                type="button"
-                className="inline-reset-link"
-                onClick={() => {
-                  setPlannedFareText(String(estimatedFareYen));
-                  setValidationError("");
-                }}
-              >
-                距離目安（{estimatedFareYen.toLocaleString()}円）
-              </button>
+              {isPlannedFareManual ? (
+                <button
+                  type="button"
+                  className="inline-reset-link"
+                  onClick={handleResetPlannedFareAuto}
+                >
+                  自動計算に戻す（{estimatedFareYen.toLocaleString()}円）
+                </button>
+              ) : (
+                <span className="auto-draft-tag">距離から自動計算</span>
+              )}
             </div>
             <input
               id={plannedFareId}
@@ -188,13 +241,15 @@ export function WalkEditForm({
               inputMode="numeric"
               min={0}
               step={1}
-              value={plannedFareText}
-              onChange={(e) => {
-                setPlannedFareText(e.target.value);
-                setValidationError("");
-              }}
+              value={effectivePlannedFareText}
+              aria-describedby={plannedFareHintId}
+              onChange={(e) => handlePlannedFareChange(e.target.value)}
               enterKeyHint="next"
             />
+            <span id={plannedFareHintId} className="walk-edit-hint">
+              {parsedDistance} km × {farePerKmYen} 円/km ={" "}
+              {estimatedFareYen.toLocaleString()} 円（手入力で上書きも可）
+            </span>
           </div>
 
           <div className="walk-edit-field">
@@ -271,26 +326,6 @@ export function WalkEditForm({
           </div>
 
           <div className="walk-edit-field">
-            <label htmlFor={distanceId} className="walk-field-label">
-              距離（km）
-            </label>
-            <input
-              id={distanceId}
-              name="distanceKm"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              step="0.1"
-              value={distanceText}
-              onChange={(e) => {
-                setDistanceText(e.target.value);
-                setValidationError("");
-              }}
-              enterKeyHint="next"
-            />
-          </div>
-
-          <div className="walk-edit-field">
             <label htmlFor={durationId} className="walk-field-label">
               時間（分）
             </label>
@@ -353,7 +388,8 @@ export function WalkEditForm({
             ご褒美残余枠：<strong>{previewRemaining.toLocaleString()} 円</strong>
           </span>
           <span>
-            補給（別枠）：<strong>{Math.round(previewSustenance).toLocaleString()} 円</strong>
+            補給（別枠）：
+            <strong>{Math.round(previewSustenance).toLocaleString()} 円</strong>
           </span>
         </div>
 

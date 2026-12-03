@@ -234,6 +234,14 @@ export function App() {
     if (!isPlannedFareManual) {
       setPlannedFareYen(estimateFareFromKm(distanceKm, clamped));
     }
+    // Keep auto-estimated walks (`needsCostReview: true`) synced with the new per-km rate
+    setWalks((prev) =>
+      prev.map((w) =>
+        w.needsCostReview && w.distanceKm > 0
+          ? { ...w, plannedFareYen: estimateFareFromKm(w.distanceKm, clamped) }
+          : w
+      )
+    );
   };
 
   const handleStepsChange = (nextSteps: number) => {
@@ -491,6 +499,14 @@ export function App() {
           includeDistanceAndTrack && questKm !== null
             ? estimateStepsFromKm(questKm)
             : w.steps;
+        const wasAutoFare =
+          w.needsCostReview ||
+          w.plannedFareYen === 0 ||
+          w.plannedFareYen === estimateFareFromKm(w.distanceKm, settings.farePerKmYen);
+        const nextPlannedFare =
+          includeDistanceAndTrack && questKm !== null && wasAutoFare
+            ? estimateFareFromKm(questKm, settings.farePerKmYen)
+            : w.plannedFareYen;
         const nextTrack =
           includeDistanceAndTrack && candidate.trackPoints.length > 0
             ? candidate.trackPoints
@@ -499,6 +515,7 @@ export function App() {
           ...w,
           distanceKm: nextDistance,
           steps: nextSteps,
+          plannedFareYen: nextPlannedFare,
           trackPoints: nextTrack,
           sourceApp: "sanpo-quests",
           sourceSessionId: candidate.handoff.sessionId,
@@ -1021,6 +1038,7 @@ export function App() {
         rules={rules}
         summary={summary}
         farePerKmYen={settings.farePerKmYen}
+        onFarePerKmChange={handleFarePerKmChange}
         draftQuestHandoff={draftQuestHandoff}
         importFeedback={importFeedback}
         onDismissImportFeedback={() => setImportFeedback(null)}
@@ -1077,10 +1095,10 @@ export function App() {
                   className="inline-reset-link"
                   onClick={handleResetPlannedFareEstimate}
                 >
-                  目安に戻す（{draftEstimatedFareYen.toLocaleString()}円）
+                  自動計算に戻す（{draftEstimatedFareYen.toLocaleString()}円）
                 </button>
               ) : (
-                <span className="auto-draft-tag">距離から自動下書き</span>
+                <span className="auto-draft-tag">距離から自動計算</span>
               )}
             </div>
             <input

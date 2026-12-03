@@ -36,6 +36,7 @@ interface QuestsSyncPanelProps {
   rules: RewardRule[];
   summary: WalkSummary;
   farePerKmYen: number;
+  onFarePerKmChange: (nextRate: number) => void;
   draftQuestHandoff: QuestHandoff | null;
   importFeedback: ImportFeedbackState | null;
   onDismissImportFeedback: () => void;
@@ -149,6 +150,7 @@ export function QuestsSyncPanel({
   rules,
   summary,
   farePerKmYen,
+  onFarePerKmChange,
   draftQuestHandoff,
   importFeedback,
   onDismissImportFeedback,
@@ -164,6 +166,7 @@ export function QuestsSyncPanel({
   const pasteInputId = useId();
   const fileInputId = useId();
   const includeGeoId = useId();
+  const fareRateInlineId = useId();
 
   const [sameOriginCandidates, setSameOriginCandidates] = useState<
     QuestImportCandidate[]
@@ -383,7 +386,7 @@ export function QuestsSyncPanel({
             {km !== null && <span className="metric-chip">👟 {km} km</span>}
             {estFareYen > 0 && (
               <span className="metric-chip metric-chip--fare-draft">
-                🚃 浮いた交通費目安 {estFareYen.toLocaleString()}円
+                🚃 想定運賃（自動計算）{estFareYen.toLocaleString()}円
               </span>
             )}
             {trackPoints.length >= 2 && (
@@ -603,17 +606,43 @@ export function QuestsSyncPanel({
         </div>
       )}
 
-      <label htmlFor={includeGeoId} className="quest-option-check">
-        <input
-          id={includeGeoId}
-          type="checkbox"
-          checked={includeDistanceAndTrack}
-          onChange={(e) => setIncludeDistanceAndTrack(e.target.checked)}
-        />
-        <span>
-          既存ウォークへ紐づける際、クエスト記録の距離や地図経路もあわせて反映する
-        </span>
-      </label>
+      <div className="quests-options-bar">
+        <div className="quests-rate-control">
+          <label htmlFor={fareRateInlineId} className="quests-rate-label">
+            <span aria-hidden="true">🚃</span>
+            <span>想定運賃の自動計算単価</span>
+          </label>
+          <div className="quests-rate-input-wrap">
+            <input
+              id={fareRateInlineId}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={2000}
+              step={5}
+              value={farePerKmYen}
+              onChange={(e) => onFarePerKmChange(Number(e.target.value))}
+              className="quests-rate-input"
+            />
+            <span className="quests-rate-unit">円 / km</span>
+          </div>
+          <span className="quests-rate-hint">
+            移動距離 × 単価で想定運賃を自動計算します
+          </span>
+        </div>
+
+        <label htmlFor={includeGeoId} className="quest-option-check">
+          <input
+            id={includeGeoId}
+            type="checkbox"
+            checked={includeDistanceAndTrack}
+            onChange={(e) => setIncludeDistanceAndTrack(e.target.checked)}
+          />
+          <span>
+            既存ウォークへ紐づける際、距離・想定運賃（自動計算）・地図経路もあわせて反映する
+          </span>
+        </label>
+      </div>
 
       {/* Same-origin localStorage candidates */}
       <div className="quests-subsection">
