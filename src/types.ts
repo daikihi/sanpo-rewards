@@ -46,7 +46,9 @@ export interface QuestHandoff {
   sessionId: string;
   importedAt: string;
   importMethod: "localStorage" | "json" | "text";
+  startedAt?: string | null;
   completedAt?: string | null;
+  durationMinutes?: number;
   difficultyLabel?: string;
   revealModeLabel?: string;
   walkModeLabel?: string;
@@ -54,6 +56,9 @@ export interface QuestHandoff {
   totalScore: number;
   refillPenaltyTotal?: number;
   distanceMeters?: number;
+  warpSegmentCount?: number;
+  warpDistanceMeters?: number;
+  eventLogMemos?: string[];
   ruleSummaries: QuestRuleSummary[];
   memo: string;
   rawSummaryText?: string;
@@ -77,6 +82,10 @@ export interface WalkInput {
   detourCount: number;       // 寄り道・発見数（軽量カウント）
   // v0.2 extensions (optional/nullable for v0.1 backward compatibility)
   schemaVersion?: number;
+  memo?: string;
+  sourceApp?: "sanpo-quests" | null;
+  sourceSessionId?: string | null;
+  needsCostReview?: boolean;
   trackPoints?: TrackPoint[];
   quickPicks?: QuickPickItem[];
   questHandoff?: QuestHandoff | null;

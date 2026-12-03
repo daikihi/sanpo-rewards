@@ -83,8 +83,13 @@ function resolveStorage(storage?: StorageLike): StorageLike | null {
 
 export function normalizeGeoPoint(raw: unknown): GeoPoint | null {
   if (!isRecord(raw)) return null;
-  const lat = Number(raw.lat);
-  const lng = Number(raw.lng);
+  const latRaw = raw.lat ?? raw.latitude;
+  const lngRaw = raw.lng ?? raw.lon ?? raw.longitude;
+  if (latRaw === undefined || latRaw === null || lngRaw === undefined || lngRaw === null) {
+    return null;
+  }
+  const lat = Number(latRaw);
+  const lng = Number(lngRaw);
   if (
     !Number.isFinite(lat) ||
     !Number.isFinite(lng) ||
@@ -98,15 +103,26 @@ export function normalizeGeoPoint(raw: unknown): GeoPoint | null {
   return { lat, lng };
 }
 
+function normalizeTimestamp(raw: unknown): string {
+  if (typeof raw === "string" && raw.trim()) {
+    return raw.trim();
+  }
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    const ms = raw < 1e12 ? raw * 1000 : raw;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
 export function normalizeTrackPoint(raw: unknown): TrackPoint | null {
   if (!isRecord(raw)) return null;
   const geo = normalizeGeoPoint(raw);
   if (!geo) return null;
 
-  const timestamp =
-    typeof raw.timestamp === "string" && raw.timestamp.trim()
-      ? raw.timestamp
-      : new Date().toISOString();
+  const timestamp = normalizeTimestamp(raw.timestamp ?? raw.recordedAt ?? raw.time);
 
   const point: TrackPoint = {
     lat: geo.lat,
@@ -228,7 +244,9 @@ export function normalizeQuestHandoff(raw: unknown): QuestHandoff | null {
   const sessionId =
     typeof raw.sessionId === "string" && raw.sessionId.trim()
       ? raw.sessionId.trim()
-      : "";
+      : typeof raw.id === "string" && raw.id.trim()
+        ? raw.id.trim()
+        : "";
   if (!sessionId) return null;
 
   const importMethod =
@@ -244,6 +262,33 @@ export function normalizeQuestHandoff(raw: unknown): QuestHandoff | null {
         .filter((item): item is QuestRuleSummary => item !== null)
     : [];
 
+  const eventLogMemos = Array.isArray(raw.eventLogMemos)
+    ? raw.eventLogMemos
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => item.trim())
+    : undefined;
+
+  const warpSegmentCount =
+    typeof raw.warpSegmentCount === "number" &&
+    Number.isFinite(raw.warpSegmentCount) &&
+    raw.warpSegmentCount >= 0
+      ? Math.floor(raw.warpSegmentCount)
+      : undefined;
+
+  const warpDistanceMeters =
+    typeof raw.warpDistanceMeters === "number" &&
+    Number.isFinite(raw.warpDistanceMeters) &&
+    raw.warpDistanceMeters >= 0
+      ? Math.round(raw.warpDistanceMeters)
+      : undefined;
+
+  const durationMinutes =
+    typeof raw.durationMinutes === "number" &&
+    Number.isFinite(raw.durationMinutes) &&
+    raw.durationMinutes >= 0
+      ? Math.round(raw.durationMinutes)
+      : undefined;
+
   return {
     sourceApp: "sanpo-quests",
     sessionId,
@@ -252,10 +297,15 @@ export function normalizeQuestHandoff(raw: unknown): QuestHandoff | null {
         ? raw.importedAt
         : new Date().toISOString(),
     importMethod,
+    startedAt:
+      typeof raw.startedAt === "string" && raw.startedAt.trim()
+        ? raw.startedAt
+        : null,
     completedAt:
       typeof raw.completedAt === "string" && raw.completedAt.trim()
         ? raw.completedAt
         : null,
+    durationMinutes,
     difficultyLabel:
       typeof raw.difficultyLabel === "string" && raw.difficultyLabel.trim()
         ? raw.difficultyLabel.trim()
@@ -284,6 +334,10 @@ export function normalizeQuestHandoff(raw: unknown): QuestHandoff | null {
       raw.distanceMeters >= 0
         ? Math.round(raw.distanceMeters)
         : undefined,
+    warpSegmentCount,
+    warpDistanceMeters,
+    eventLogMemos:
+      eventLogMemos && eventLogMemos.length > 0 ? eventLogMemos : undefined,
     ruleSummaries,
     memo: typeof raw.memo === "string" ? raw.memo : "",
     rawSummaryText:
@@ -295,8 +349,9 @@ export function normalizeQuestHandoff(raw: unknown): QuestHandoff | null {
 
 /**
  * Normalizes a v0.1 or v0.2 WalkInput record.
- * Safely backfills missing v0.2 fields (`trackPoints`, `quickPicks`, `questHandoff`)
- * and returns null for corrupted non-object entries so migration skips them cleanly.
+ * Safely backfills missing v0.2 fields (`memo`, `sourceApp`, `sourceSessionId`, `needsCostReview`,
+ * `trackPoints`, `quickPicks`, `questHandoff`) and returns null for corrupted non-object entries
+ * so migration skips them cleanly.
  */
 export function normalizeWalk(raw: unknown, index: number): WalkInput | null {
   if (!isRecord(raw)) return null;
@@ -321,6 +376,21 @@ export function normalizeWalk(raw: unknown, index: number): WalkInput | null {
 
   const questHandoff = normalizeQuestHandoff(raw.questHandoff);
 
+  const sourceSessionId =
+    typeof raw.sourceSessionId === "string" && raw.sourceSessionId.trim()
+      ? raw.sourceSessionId.trim()
+      : questHandoff?.sessionId ?? null;
+
+  const sourceApp =
+    raw.sourceApp === "sanpo-quests" || questHandoff?.sourceApp === "sanpo-quests"
+      ? "sanpo-quests"
+      : null;
+
+  const needsCostReview =
+    typeof raw.needsCostReview === "boolean" ? raw.needsCostReview : false;
+
+  const memo = typeof raw.memo === "string" ? raw.memo : "";
+
   return {
     id:
       typeof raw.id === "string" && raw.id.trim()
@@ -343,6 +413,10 @@ export function normalizeWalk(raw: unknown, index: number): WalkInput | null {
     durationMinutes: Math.round(toNonNegNumber(raw.durationMinutes, 0)),
     detourCount: Math.max(0, Math.floor(toNonNegNumber(raw.detourCount, 0))),
     schemaVersion: CURRENT_SCHEMA_VERSION,
+    memo,
+    sourceApp,
+    sourceSessionId,
+    needsCostReview,
     trackPoints,
     quickPicks,
     questHandoff,
