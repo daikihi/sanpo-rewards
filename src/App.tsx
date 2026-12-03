@@ -40,10 +40,12 @@ import {
 import { QuickPickPanel } from "./QuickPickPanel";
 import {
   QuestImportCandidate,
+  adaptQuestCandidateToWalk,
   formatQuestDistanceKm,
 } from "./questsSync";
 import { QuestsSyncPanel } from "./QuestsSyncPanel";
 import { WalkChart } from "./WalkChart";
+import { WalkEditForm, WalkEditPatch } from "./WalkEditForm";
 import { WalkMap } from "./WalkMap";
 
 const PATTERN_LABELS: Record<PresetPatternId, string> = {
@@ -81,6 +83,7 @@ export function App() {
   const [selectedWalkId, setSelectedWalkId] = useState<string>(
     () => walks[0]?.id ?? ""
   );
+  const [editingWalkId, setEditingWalkId] = useState<string | null>(null);
   const [patternFilter, setPatternFilter] = useState<"all" | PresetPatternId>("all");
   const [pendingDeleteWalk, setPendingDeleteWalk] = useState<WalkInput | null>(null);
   const confirmDialogRef = useRef<HTMLDialogElement>(null);
@@ -314,13 +317,65 @@ export function App() {
     setQuickPicks((prev) => prev.filter((q) => q.id !== id));
   };
 
+  const handleImportQuestAsWalk = (candidate: QuestImportCandidate) => {
+    const newWalk = adaptQuestCandidateToWalk(candidate, {
+      farePerKmYen: settings.farePerKmYen,
+    });
+    setWalks((prev) => [newWalk, ...prev]);
+    setIsSampleMode(false);
+    setSelectedWalkId(newWalk.id);
+    setMode("single");
+    setEditingWalkId(null);
+  };
+
+  const handleImportQuestBatch = (candidates: QuestImportCandidate[]) => {
+    if (candidates.length === 0) return;
+    const now = new Date();
+    const createdWalks = candidates.map((candidate, idx) =>
+      adaptQuestCandidateToWalk(candidate, {
+        farePerKmYen: settings.farePerKmYen,
+        now,
+        walkId: `walk-sq-${now.getTime()}-${idx}`,
+      })
+    );
+    setWalks((prev) => [...createdWalks, ...prev]);
+    setIsSampleMode(false);
+    setSelectedWalkId(createdWalks[0].id);
+    setMode("single");
+    setEditingWalkId(null);
+  };
+
+  const handleUpdateWalk = (walkId: string, patch: WalkEditPatch) => {
+    const updater = (prev: WalkInput[]) =>
+      prev.map((w) => (w.id === walkId ? { ...w, ...patch } : w));
+    if (isSampleMode) {
+      setSampleWalks(updater);
+    } else {
+      setWalks(updater);
+    }
+    setSelectedWalkId(walkId);
+    setEditingWalkId(null);
+  };
+
+  const handleQuickConfirmEstimate = (walkId: string) => {
+    const updater = (prev: WalkInput[]) =>
+      prev.map((w) => (w.id === walkId ? { ...w, needsCostReview: false } : w));
+    if (isSampleMode) {
+      setSampleWalks(updater);
+    } else {
+      setWalks(updater);
+    }
+    setSelectedWalkId(walkId);
+    setEditingWalkId(null);
+  };
+
   const handleAttachQuestToWalk = (
     walkId: string,
     candidate: QuestImportCandidate,
     includeDistanceAndTrack: boolean
   ) => {
     const questKm = formatQuestDistanceKm(candidate.handoff.distanceMeters);
-    const updater = (prev: WalkInput[]) =>
+    const updater = (prev: WalkInput[]): WalkInput[] =>
       prev.map((w) => {
         if (w.id !== walkId) return w;
         const nextDistance =
@@ -338,6 +393,9 @@ export function App() {
           distanceKm: nextDistance,
           steps: nextSteps,
           trackPoints: nextTrack,
+          sourceApp: "sanpo-quests",
+          sourceSessionId: candidate.handoff.sessionId,
+          memo: w.memo?.trim() ? w.memo : candidate.handoff.memo,
           questHandoff: candidate.handoff,
         };
       });
@@ -373,7 +431,17 @@ export function App() {
 
   const handleDetachQuestFromWalk = (walkId: string) => {
     const updater = (prev: WalkInput[]) =>
-      prev.map((w) => (w.id === walkId ? { ...w, questHandoff: null } : w));
+      prev.map((w) =>
+        w.id === walkId
+          ? {
+              ...w,
+              questHandoff: null,
+              sourceApp: null,
+              sourceSessionId: null,
+              needsCostReview: false,
+            }
+          : w
+      );
     if (isSampleMode) {
       setSampleWalks(updater);
     } else {
@@ -420,6 +488,10 @@ export function App() {
       durationMinutes: Number(durationMinutes) || 0,
       detourCount: Number(detourCount) || 0,
       schemaVersion: CURRENT_SCHEMA_VERSION,
+      memo: draftQuestHandoff?.memo ?? "",
+      sourceApp: draftQuestHandoff ? "sanpo-quests" : null,
+      sourceSessionId: draftQuestHandoff?.sessionId ?? null,
+      needsCostReview: false,
       trackPoints:
         draftTrackPoints.length > 0 ? draftTrackPoints : activeTrack,
       quickPicks: [],
@@ -798,7 +870,10 @@ export function App() {
         allWalks={activeWalks}
         rules={rules}
         summary={summary}
+        farePerKmYen={settings.farePerKmYen}
         draftQuestHandoff={draftQuestHandoff}
+        onImportAsNewWalk={handleImportQuestAsWalk}
+        onImportBatch={handleImportQuestBatch}
         onAttachToWalk={handleAttachQuestToWalk}
         onApplyToDraft={handleApplyQuestToDraft}
         onDetachFromWalk={handleDetachQuestFromWalk}
@@ -986,74 +1061,143 @@ export function App() {
             {activeWalks.map((w) => {
               const saved = Math.max(0, w.plannedFareYen - w.actualFareYen);
               const isSelected = mode === "single" && w.id === selectedWalkId;
+              const isEditing = editingWalkId === w.id;
+              const editPanelId = `walk-edit-${w.id}`;
+              const walkMemo = w.memo?.trim() || w.questHandoff?.memo?.trim() || "";
+              const isFromQuests =
+                w.sourceApp === "sanpo-quests" || Boolean(w.questHandoff);
               return (
                 <li
                   key={w.id}
-                  className={`walk-log-item${isSelected ? " is-selected" : ""}`}
+                  className={`walk-log-item${isSelected ? " is-selected" : ""}${w.needsCostReview ? " needs-review" : ""}`}
                 >
-                  <div className="walk-log-main">
-                    <div className="walk-log-head">
-                      <span className="walk-date-chip">{w.date}</span>
-                      <span className="walk-log-title">{w.title}</span>
+                  <div className="walk-log-row">
+                    <div className="walk-log-main">
+                      <div className="walk-log-head">
+                        <span className="walk-date-chip">{w.date}</span>
+                        <button
+                          type="button"
+                          className="walk-log-title-button"
+                          onClick={() => {
+                            setSelectedWalkId(w.id);
+                            setMode("single");
+                          }}
+                        >
+                          {w.title}
+                        </button>
+                        {isFromQuests && (
+                          <span className="walk-source-chip">
+                            <span aria-hidden="true">🧭</span>
+                            <span>sanpo-quests 取込</span>
+                          </span>
+                        )}
+                        {w.needsCostReview && (
+                          <span className="walk-review-badge">
+                            金額は目安・あとから編集OK
+                          </span>
+                        )}
+                      </div>
+                      {walkMemo && (
+                        <p className="walk-log-memo">{walkMemo}</p>
+                      )}
+                      <div className="walk-log-metrics">
+                        <span className="metric-chip">
+                          <span aria-hidden="true">🚃</span>
+                          <span>
+                            浮いた運賃 {saved.toLocaleString()}円
+                            {w.needsCostReview ? "（目安）" : ""}
+                          </span>
+                        </span>
+                        <span className="metric-chip">
+                          <span aria-hidden="true">💧</span>
+                          <span>補給 {w.sustenanceCostYen.toLocaleString()}円</span>
+                        </span>
+                        {w.rewardSpentYen > 0 && (
+                          <span className="metric-chip">
+                            <span aria-hidden="true">🍰</span>
+                            <span>ご褒美 {w.rewardSpentYen.toLocaleString()}円</span>
+                          </span>
+                        )}
+                        <span className="metric-chip">
+                          <span aria-hidden="true">👣</span>
+                          <span>{w.steps.toLocaleString()} 歩</span>
+                        </span>
+                        <span className="metric-chip">
+                          <span aria-hidden="true">👟</span>
+                          <span>{w.distanceKm} km</span>
+                        </span>
+                        {w.durationMinutes > 0 && (
+                          <span className="metric-chip">
+                            <span aria-hidden="true">⏱️</span>
+                            <span>{w.durationMinutes} 分</span>
+                          </span>
+                        )}
+                        <span className="metric-chip">
+                          <span aria-hidden="true">📍</span>
+                          <span>寄り道 {w.detourCount}件</span>
+                        </span>
+                        {(w.trackPoints?.length ?? 0) >= 2 && (
+                          <span className="metric-chip">
+                            <span aria-hidden="true">🗺️</span>
+                            <span>経路 {w.trackPoints?.length}点</span>
+                          </span>
+                        )}
+                        {w.questHandoff && (
+                          <span className="metric-chip metric-chip--quest">
+                            <span aria-hidden="true">🧭</span>
+                            <span>Quests {w.questHandoff.totalScore}pt</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="walk-log-metrics">
-                      <span className="metric-chip">
-                        <span aria-hidden="true">🚃</span>
-                        <span>浮いた運賃 {saved.toLocaleString()}円</span>
-                      </span>
-                      <span className="metric-chip">
-                        <span aria-hidden="true">💧</span>
-                        <span>補給 {w.sustenanceCostYen.toLocaleString()}円</span>
-                      </span>
-                      {w.rewardSpentYen > 0 && (
-                        <span className="metric-chip">
-                          <span aria-hidden="true">🍰</span>
-                          <span>ご褒美 {w.rewardSpentYen.toLocaleString()}円</span>
-                        </span>
-                      )}
-                      <span className="metric-chip">
-                        <span aria-hidden="true">👣</span>
-                        <span>{w.steps.toLocaleString()} 歩</span>
-                      </span>
-                      <span className="metric-chip">
-                        <span aria-hidden="true">👟</span>
-                        <span>{w.distanceKm} km</span>
-                      </span>
-                      <span className="metric-chip">
-                        <span aria-hidden="true">📍</span>
-                        <span>寄り道 {w.detourCount}件</span>
-                      </span>
-                      {(w.trackPoints?.length ?? 0) >= 2 && (
-                        <span className="metric-chip">
-                          <span aria-hidden="true">🗺️</span>
-                          <span>経路 {w.trackPoints?.length}点</span>
-                        </span>
-                      )}
-                      {w.questHandoff && (
-                        <span className="metric-chip metric-chip--quest">
-                          <span aria-hidden="true">🧭</span>
-                          <span>Quests {w.questHandoff.totalScore}pt</span>
-                        </span>
-                      )}
+                    <div className="walk-log-actions">
+                      <button
+                        type="button"
+                        aria-expanded={isEditing}
+                        aria-controls={editPanelId}
+                        onClick={() =>
+                          setEditingWalkId((curr) => (curr === w.id ? null : w.id))
+                        }
+                        className={
+                          w.needsCostReview
+                            ? "edit-review-button"
+                            : "secondary-button walk-edit-toggle-button"
+                        }
+                      >
+                        <span aria-hidden="true">✏️ </span>
+                        {isEditing
+                          ? "編集を閉じる"
+                          : w.needsCostReview
+                            ? "金額を書き込む"
+                            : "金額・内訳を編集"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleIncrementDetour(w.id)}
+                        className="detour-button"
+                      >
+                        <span aria-hidden="true">✨ </span>寄り道 +1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRequestDeleteWalk(w)}
+                        aria-label={`${w.date} ${w.title} を削除`}
+                        className="delete-outline-button"
+                      >
+                        削除
+                      </button>
                     </div>
                   </div>
-                  <div className="walk-log-actions">
-                    <button
-                      type="button"
-                      onClick={() => handleIncrementDetour(w.id)}
-                      className="detour-button"
-                    >
-                      <span aria-hidden="true">✨ </span>寄り道 +1
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRequestDeleteWalk(w)}
-                      aria-label={`${w.date} ${w.title} を削除`}
-                      className="delete-outline-button"
-                    >
-                      削除
-                    </button>
-                  </div>
+                  {isEditing && (
+                    <WalkEditForm
+                      walk={w}
+                      farePerKmYen={settings.farePerKmYen}
+                      panelId={editPanelId}
+                      onSave={handleUpdateWalk}
+                      onQuickConfirmEstimate={handleQuickConfirmEstimate}
+                      onCancel={() => setEditingWalkId(null)}
+                    />
+                  )}
                 </li>
               );
             })}

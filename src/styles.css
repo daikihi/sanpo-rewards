@@ -1946,6 +1946,12 @@ textarea:focus-visible {
   padding: 14px 16px;
   box-shadow: var(--shadow-card);
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.walk-log-row {
+  display: flex;
   flex-wrap: wrap;
   gap: 12px;
   align-items: center;
@@ -1956,11 +1962,17 @@ textarea:focus-visible {
   border-inline-start: 5px solid var(--brand);
 }
 
+.walk-log-item.needs-review {
+  border-color: var(--sustenance-border);
+  background: linear-gradient(180deg, var(--sustenance-soft) 0%, var(--surface) 44px);
+}
+
 .walk-log-main {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-inline-size: 0;
+  flex: 1 1 320px;
 }
 
 .walk-log-head {
@@ -1979,9 +1991,213 @@ textarea:focus-visible {
   border-radius: 999px;
 }
 
-.walk-log-title {
+.walk-log-title,
+.walk-log-title-button {
   font-weight: 700;
   font-size: 15px;
+}
+
+.walk-log-title-button {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.walk-log-title-button:hover {
+  color: var(--brand-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.walk-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fare-soft);
+  border: 1px solid var(--fare-border);
+  color: var(--fare-accent);
+}
+
+.walk-review-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--sustenance-soft);
+  border: 1px solid var(--sustenance-border);
+  color: var(--sustenance-accent);
+}
+
+.walk-log-memo {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.edit-review-button {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--sustenance-accent);
+  background: var(--sustenance-soft);
+  color: var(--sustenance-accent);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.edit-review-button:hover {
+  background: var(--sustenance-accent);
+  color: #ffffff;
+}
+
+.walk-edit-toggle-button {
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+/* Inline Walk Cost & Details Editor */
+.walk-edit-panel {
+  border-block-start: 1px dashed var(--border-subtle);
+  padding-block-start: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.walk-edit-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.walk-edit-title {
+  margin: 0;
+  font-size: 14.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.walk-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.walk-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.walk-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.walk-edit-field--wide {
+  grid-column: 1 / -1;
+}
+
+.walk-edit-field input,
+.walk-edit-field textarea {
+  inline-size: 100%;
+  padding: 8px 10px;
+  min-block-size: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--border-control);
+  background: var(--surface-soft);
+  color: var(--text-primary);
+  font-size: max(1rem, 1em);
+}
+
+.walk-edit-field textarea {
+  resize: vertical;
+  min-block-size: 64px;
+}
+
+.walk-edit-hint {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.walk-inline-hint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fare-accent);
+  margin-inline-start: 4px;
+}
+
+.walk-edit-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.walk-edit-preview strong {
+  color: var(--text-primary);
+}
+
+.walk-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.metric-chip--fare-draft {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+  font-weight: 700;
+}
+
+.quests-parsed-results {
+  margin-block-start: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quests-batch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quests-batch-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.quest-candidate-card.is-imported {
+  border-color: var(--brand);
 }
 
 .walk-log-metrics {

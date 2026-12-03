@@ -1,9 +1,11 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { calculateTrackDistanceKm, estimateFareFromKm } from "./calculator";
 import {
   QuestImportCandidate,
   buildCombinedSummaryText,
+  findExistingWalkBySessionId,
   formatQuestDistanceKm,
-  parseSanpoQuestsTextOrJson,
+  parseSanpoQuestsImportInput,
   scanSameOriginQuestsStorage,
 } from "./questsSync";
 import {
@@ -20,7 +22,10 @@ interface QuestsSyncPanelProps {
   allWalks: WalkInput[];
   rules: RewardRule[];
   summary: WalkSummary;
+  farePerKmYen: number;
   draftQuestHandoff: QuestHandoff | null;
+  onImportAsNewWalk: (candidate: QuestImportCandidate) => void;
+  onImportBatch: (candidates: QuestImportCandidate[]) => void;
   onAttachToWalk: (
     walkId: string,
     candidate: QuestImportCandidate,
@@ -126,7 +131,10 @@ export function QuestsSyncPanel({
   allWalks,
   rules,
   summary,
+  farePerKmYen,
   draftQuestHandoff,
+  onImportAsNewWalk,
+  onImportBatch,
   onAttachToWalk,
   onApplyToDraft,
   onDetachFromWalk,
@@ -140,8 +148,9 @@ export function QuestsSyncPanel({
     QuestImportCandidate[]
   >(() => scanSameOriginQuestsStorage());
   const [pasteText, setPasteText] = useState("");
-  const [parsedCandidate, setParsedCandidate] =
-    useState<QuestImportCandidate | null>(null);
+  const [parsedCandidates, setParsedCandidates] = useState<
+    QuestImportCandidate[]
+  >([]);
   const [parseError, setParseError] = useState("");
   const [includeDistanceAndTrack, setIncludeDistanceAndTrack] = useState(true);
   const [syncNotice, setSyncNotice] = useState("");
@@ -196,6 +205,9 @@ export function QuestsSyncPanel({
   const importedSessionIds = useMemo(() => {
     const ids = new Set<string>();
     for (const w of allWalks) {
+      if (w.sourceSessionId) {
+        ids.add(w.sourceSessionId);
+      }
       if (w.questHandoff?.sessionId) {
         ids.add(w.questHandoff.sessionId);
       }
@@ -237,16 +249,18 @@ export function QuestsSyncPanel({
   };
 
   const handleParseManualInput = () => {
-    const res = parseSanpoQuestsTextOrJson(pasteText);
+    const res = parseSanpoQuestsImportInput(pasteText);
     if (!res.ok) {
       setParseError(res.error);
-      setParsedCandidate(null);
+      setParsedCandidates([]);
       return;
     }
     setParseError("");
-    setParsedCandidate(res.candidate);
+    setParsedCandidates(res.candidates);
+    const skipNote =
+      res.skippedCount > 0 ? `（形式外/重複 ${res.skippedCount} 件をスキップ）` : "";
     setSyncNotice(
-      `読み込み内容を確認しました（スコア ${res.candidate.handoff.totalScore}pt）。反映先を選んで取り込んでください。`
+      `${res.candidates.length} 件の sanpo-quests セッションを読み取りました${skipNote}。「取り込んでご褒美へ反映」を押すと散歩記録とご褒美換算に即反映されます。`
     );
   };
 
@@ -257,15 +271,15 @@ export function QuestsSyncPanel({
     reader.onload = () => {
       const content = typeof reader.result === "string" ? reader.result : "";
       setPasteText(content);
-      const res = parseSanpoQuestsTextOrJson(content);
+      const res = parseSanpoQuestsImportInput(content);
       if (!res.ok) {
         setParseError(res.error);
-        setParsedCandidate(null);
+        setParsedCandidates([]);
       } else {
         setParseError("");
-        setParsedCandidate(res.candidate);
+        setParsedCandidates(res.candidates);
         setSyncNotice(
-          `ファイル「${file.name}」を読み取りました。反映ボタンを押して取り込んでください。`
+          `ファイル「${file.name}」から ${res.candidates.length} 件のセッションを読み取りました。「取り込んでご褒美へ反映」を押してください。`
         );
       }
       if (fileInputRef.current) {
@@ -275,24 +289,25 @@ export function QuestsSyncPanel({
     reader.readAsText(file);
   };
 
+  const handleImportNow = (candidate: QuestImportCandidate) => {
+    onImportAsNewWalk(candidate);
+  };
+
   const handleExplicitAttach = (candidate: QuestImportCandidate) => {
     if (!primaryWalk) {
-      onApplyToDraft(candidate, includeDistanceAndTrack);
-      setSyncNotice(
-        `クエスト結果（${candidate.handoff.totalScore}pt）を新規ウォークの下書きへ取り込みました。`
-      );
+      onImportAsNewWalk(candidate);
       return;
     }
     onAttachToWalk(primaryWalk.id, candidate, includeDistanceAndTrack);
     setSyncNotice(
-      `「${primaryWalk.title}」に sanpo-quests 結果（${candidate.handoff.totalScore}pt）を取り込みました。`
+      `「${primaryWalk.title}」に sanpo-quests 結果（${candidate.handoff.totalScore}pt）を紐づけました。`
     );
   };
 
   const handleExplicitDraft = (candidate: QuestImportCandidate) => {
     onApplyToDraft(candidate, includeDistanceAndTrack);
     setSyncNotice(
-      `クエスト結果（${candidate.handoff.totalScore}pt）を新規ウォークの下書きへセットしました。`
+      `クエスト結果（${candidate.handoff.totalScore}pt）を下の追加フォームの下書きへセットしました。`
     );
   };
 
@@ -301,13 +316,19 @@ export function QuestsSyncPanel({
     keyPrefix: string
   ) => {
     const { handoff, trackPoints, statusLabel } = candidate;
-    const alreadyImported = importedSessionIds.has(handoff.sessionId);
-    const km = formatQuestDistanceKm(handoff.distanceMeters);
+    const existingWalk = findExistingWalkBySessionId(allWalks, handoff.sessionId);
+    const alreadyImported =
+      existingWalk !== null || importedSessionIds.has(handoff.sessionId);
+    const km =
+      formatQuestDistanceKm(handoff.distanceMeters) ??
+      (trackPoints.length >= 2 ? calculateTrackDistanceKm(trackPoints) : null);
+    const estFareYen =
+      km !== null && km > 0 ? estimateFareFromKm(km, farePerKmYen) : 0;
 
     return (
       <li
         key={`${keyPrefix}-${handoff.sessionId}`}
-        className="quest-candidate-card"
+        className={`quest-candidate-card${alreadyImported ? " is-imported" : ""}`}
       >
         <div className="quest-candidate-main">
           <div className="quest-candidate-head">
@@ -317,37 +338,63 @@ export function QuestsSyncPanel({
               <span className="metric-chip">{handoff.difficultyLabel}</span>
             )}
             {km !== null && <span className="metric-chip">👟 {km} km</span>}
+            {estFareYen > 0 && (
+              <span className="metric-chip metric-chip--fare-draft">
+                🚃 浮いた交通費目安 {estFareYen.toLocaleString()}円
+              </span>
+            )}
             {trackPoints.length >= 2 && (
               <span className="metric-chip">🗺️ 経路 {trackPoints.length}点</span>
+            )}
+            {(handoff.warpSegmentCount ?? 0) > 0 && (
+              <span className="metric-chip">
+                🚃 電車移動 {handoff.warpSegmentCount}件
+              </span>
             )}
             {alreadyImported && (
               <span className="quest-imported-badge">取り込み済み</span>
             )}
           </div>
           <div className="quest-candidate-meta">
-            ルール {handoff.ruleSummaries.length} 件
-            {handoff.completedAt ? ` ・ ${handoff.completedAt.slice(0, 16).replace("T", " ")}` : ""}
+            ID: <code>{handoff.sessionId}</code>
+            {handoff.ruleSummaries.length > 0
+              ? ` ・ ルール ${handoff.ruleSummaries.length} 件`
+              : ""}
+            {typeof handoff.durationMinutes === "number" &&
+            handoff.durationMinutes > 0
+              ? ` ・ ${handoff.durationMinutes}分`
+              : ""}
+            {handoff.completedAt
+              ? ` ・ ${handoff.completedAt.slice(0, 16).replace("T", " ")}`
+              : ""}
             {handoff.memo ? ` ・ 「${handoff.memo.slice(0, 36)}」` : ""}
           </div>
         </div>
         <div className="quest-candidate-actions">
+          <button
+            type="button"
+            className="primary-button quest-import-btn"
+            onClick={() => handleImportNow(candidate)}
+          >
+            {alreadyImported
+              ? "別記録として再取り込み"
+              : "取り込んでご褒美へ反映"}
+          </button>
           {primaryWalk && (
             <button
               type="button"
-              className="primary-button quest-import-btn"
+              className="secondary-button quest-import-btn"
               onClick={() => handleExplicitAttach(candidate)}
             >
-              {alreadyImported
-                ? "選択ウォークへ再反映"
-                : "選択ウォークへ取り込む"}
+              選択中の記録に紐づけ
             </button>
           )}
           <button
             type="button"
-            className="secondary-button quest-import-btn"
+            className="inline-reset-link"
             onClick={() => handleExplicitDraft(candidate)}
           >
-            新規下書きに反映
+            フォーム下書きへ
           </button>
         </div>
       </li>
@@ -487,7 +534,7 @@ export function QuestsSyncPanel({
                 className="inline-reset-link"
                 onClick={() => {
                   setPasteText("");
-                  setParsedCandidate(null);
+                  setParsedCandidates([]);
                   setParseError("");
                 }}
               >
@@ -500,10 +547,39 @@ export function QuestsSyncPanel({
               {parseError}
             </p>
           )}
-          {parsedCandidate && (
-            <ul className="quest-candidate-list" style={{ marginBlockStart: 10 }}>
-              {renderCandidateCard(parsedCandidate, "manual")}
-            </ul>
+          {parsedCandidates.length > 0 && (
+            <div className="quests-parsed-results">
+              {parsedCandidates.length > 1 && (
+                <div className="quests-batch-row">
+                  <span className="quests-batch-label">
+                    読み取り結果：{parsedCandidates.length} 件
+                  </span>
+                  {(() => {
+                    const unimported = parsedCandidates.filter(
+                      (c) =>
+                        !importedSessionIds.has(c.handoff.sessionId) &&
+                        !findExistingWalkBySessionId(
+                          allWalks,
+                          c.handoff.sessionId
+                        )
+                    );
+                    if (unimported.length < 2) return null;
+                    return (
+                      <button
+                        type="button"
+                        className="primary-button quest-import-btn"
+                        onClick={() => onImportBatch(unimported)}
+                      >
+                        未取り込み {unimported.length} 件をまとめて取り込む
+                      </button>
+                    );
+                  })()}
+                </div>
+              )}
+              <ul className="quest-candidate-list">
+                {parsedCandidates.map((c) => renderCandidateCard(c, "manual"))}
+              </ul>
+            </div>
           )}
         </div>
       </details>
