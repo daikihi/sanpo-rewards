@@ -15,6 +15,19 @@ import {
   WalkSummary,
 } from "./types";
 
+export interface ImportFeedbackState {
+  walkId: string;
+  walkTitle: string;
+  date: string;
+  sessionId: string;
+  distanceKm: number;
+  totalScore: number;
+  estimatedSavedFareYen: number;
+  memo: string;
+  importedCount: number;
+  wasDuplicate: boolean;
+}
+
 interface QuestsSyncPanelProps {
   mode: "single" | "cumulative";
   targetWalks: WalkInput[];
@@ -24,6 +37,10 @@ interface QuestsSyncPanelProps {
   summary: WalkSummary;
   farePerKmYen: number;
   draftQuestHandoff: QuestHandoff | null;
+  importFeedback: ImportFeedbackState | null;
+  onDismissImportFeedback: () => void;
+  onFocusWalk: (walkId: string, options?: { openEditor?: boolean }) => void;
+  onFocusRewards: () => void;
   onImportAsNewWalk: (candidate: QuestImportCandidate) => void;
   onImportBatch: (candidates: QuestImportCandidate[]) => void;
   onAttachToWalk: (
@@ -133,6 +150,10 @@ export function QuestsSyncPanel({
   summary,
   farePerKmYen,
   draftQuestHandoff,
+  importFeedback,
+  onDismissImportFeedback,
+  onFocusWalk,
+  onFocusRewards,
   onImportAsNewWalk,
   onImportBatch,
   onAttachToWalk,
@@ -154,6 +175,10 @@ export function QuestsSyncPanel({
   const [parseError, setParseError] = useState("");
   const [includeDistanceAndTrack, setIncludeDistanceAndTrack] = useState(true);
   const [syncNotice, setSyncNotice] = useState("");
+  const [duplicateConfirmKey, setDuplicateConfirmKey] = useState<string | null>(
+    null
+  );
+  const [manualDetailsOpen, setManualDetailsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Wire Invoker Commands (`command="--copy"`) with single-path fallback when CommandEvent is unsupported
@@ -241,11 +266,16 @@ export function QuestsSyncPanel({
   const handleRescan = () => {
     const found = scanSameOriginQuestsStorage();
     setSameOriginCandidates(found);
-    setSyncNotice(
-      found.length > 0
-        ? `同一オリジンの sanpo-quests データを ${found.length} 件検出しました（取り込みボタンを押すまで反映されません）。`
-        : "同一オリジン上に sanpo-quests の保存データは見つかりませんでした。下の JSON / テキスト貼り付けをご利用ください。"
-    );
+    if (found.length === 0) {
+      setManualDetailsOpen(true);
+      setSyncNotice(
+        "同一オリジンの localStorage に sanpo-quests のデータが見つかりませんでした。sanpo-quests 側で記録を保存・終了するか、下の JSON / 散歩メモを貼り付けてください。"
+      );
+    } else {
+      setSyncNotice(
+        `同一オリジンの sanpo-quests データを ${found.length} 件検出しました（取り込みボタンを押すまで反映されません）。`
+      );
+    }
   };
 
   const handleParseManualInput = () => {
@@ -289,7 +319,16 @@ export function QuestsSyncPanel({
     reader.readAsText(file);
   };
 
-  const handleImportNow = (candidate: QuestImportCandidate) => {
+  const handleImportNow = (
+    candidate: QuestImportCandidate,
+    existingWalk: WalkInput | null,
+    cardKey: string
+  ) => {
+    if (existingWalk && duplicateConfirmKey !== cardKey) {
+      setDuplicateConfirmKey(cardKey);
+      return;
+    }
+    setDuplicateConfirmKey(null);
     onImportAsNewWalk(candidate);
   };
 
@@ -298,6 +337,7 @@ export function QuestsSyncPanel({
       onImportAsNewWalk(candidate);
       return;
     }
+    setDuplicateConfirmKey(null);
     onAttachToWalk(primaryWalk.id, candidate, includeDistanceAndTrack);
     setSyncNotice(
       `「${primaryWalk.title}」に sanpo-quests 結果（${candidate.handoff.totalScore}pt）を紐づけました。`
@@ -305,6 +345,7 @@ export function QuestsSyncPanel({
   };
 
   const handleExplicitDraft = (candidate: QuestImportCandidate) => {
+    setDuplicateConfirmKey(null);
     onApplyToDraft(candidate, includeDistanceAndTrack);
     setSyncNotice(
       `クエスト結果（${candidate.handoff.totalScore}pt）を下の追加フォームの下書きへセットしました。`
@@ -316,9 +357,11 @@ export function QuestsSyncPanel({
     keyPrefix: string
   ) => {
     const { handoff, trackPoints, statusLabel } = candidate;
+    const cardKey = `${keyPrefix}-${handoff.sessionId}`;
     const existingWalk = findExistingWalkBySessionId(allWalks, handoff.sessionId);
     const alreadyImported =
       existingWalk !== null || importedSessionIds.has(handoff.sessionId);
+    const awaitingDuplicateConfirm = duplicateConfirmKey === cardKey;
     const km =
       formatQuestDistanceKm(handoff.distanceMeters) ??
       (trackPoints.length >= 2 ? calculateTrackDistanceKm(trackPoints) : null);
@@ -327,7 +370,7 @@ export function QuestsSyncPanel({
 
     return (
       <li
-        key={`${keyPrefix}-${handoff.sessionId}`}
+        key={cardKey}
         className={`quest-candidate-card${alreadyImported ? " is-imported" : ""}`}
       >
         <div className="quest-candidate-main">
@@ -369,33 +412,77 @@ export function QuestsSyncPanel({
               : ""}
             {handoff.memo ? ` ・ 「${handoff.memo.slice(0, 36)}」` : ""}
           </div>
+          {existingWalk && (
+            <p className="quest-duplicate-note">
+              <span aria-hidden="true">⚠️ </span>
+              すでに「{existingWalk.date} {existingWalk.title}」として取り込み済みです（重複計上に注意）。
+            </p>
+          )}
         </div>
         <div className="quest-candidate-actions">
-          <button
-            type="button"
-            className="primary-button quest-import-btn"
-            onClick={() => handleImportNow(candidate)}
-          >
-            {alreadyImported
-              ? "別記録として再取り込み"
-              : "取り込んでご褒美へ反映"}
-          </button>
-          {primaryWalk && (
-            <button
-              type="button"
-              className="secondary-button quest-import-btn"
-              onClick={() => handleExplicitAttach(candidate)}
-            >
-              選択中の記録に紐づけ
-            </button>
+          {existingWalk ? (
+            <>
+              <button
+                type="button"
+                className="secondary-button quest-import-btn"
+                onClick={() => onFocusWalk(existingWalk.id)}
+              >
+                取り込み済みの記録を見る ↓
+              </button>
+              {awaitingDuplicateConfirm ? (
+                <div className="quest-duplicate-confirm" role="group" aria-label="重複取り込みの確認">
+                  <button
+                    type="button"
+                    className="danger-button quest-import-btn"
+                    onClick={() => handleImportNow(candidate, existingWalk, cardKey)}
+                  >
+                    二重計上を承知で追加
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-reset-link"
+                    onClick={() => setDuplicateConfirmKey(null)}
+                  >
+                    キャンセル
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="inline-reset-link"
+                  onClick={() => handleImportNow(candidate, existingWalk, cardKey)}
+                >
+                  別記録として再取り込み
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="primary-button quest-import-btn"
+                onClick={() => handleImportNow(candidate, null, cardKey)}
+              >
+                取り込んでご褒美へ反映
+              </button>
+              {primaryWalk && (
+                <button
+                  type="button"
+                  className="secondary-button quest-import-btn"
+                  onClick={() => handleExplicitAttach(candidate)}
+                >
+                  選択中の記録に紐づけ
+                </button>
+              )}
+              <button
+                type="button"
+                className="inline-reset-link"
+                onClick={() => handleExplicitDraft(candidate)}
+              >
+                フォーム下書きへ
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            className="inline-reset-link"
-            onClick={() => handleExplicitDraft(candidate)}
-          >
-            フォーム下書きへ
-          </button>
         </div>
       </li>
     );
@@ -430,6 +517,69 @@ export function QuestsSyncPanel({
         </button>
       </div>
 
+      {/* Import completion feedback banner */}
+      {importFeedback && (
+        <div
+          className="import-feedback-banner"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="import-feedback-body">
+            <div className="import-feedback-head">
+              <strong>
+                <span aria-hidden="true">🎉 </span>
+                {importFeedback.importedCount > 1
+                  ? `${importFeedback.importedCount} 件の sanpo-quests 記録を取り込みました！`
+                  : `sanpo-quests から「${importFeedback.walkTitle}」を取り込みました！`}
+              </strong>
+              {importFeedback.wasDuplicate && (
+                <span className="walk-review-badge">別記録として再取り込み</span>
+              )}
+            </div>
+            <div className="import-feedback-meta">
+              <span>{importFeedback.date}</span>
+              <span>ID: <code>{importFeedback.sessionId}</code></span>
+              <span>距離 {importFeedback.distanceKm} km</span>
+              <span>スコア {importFeedback.totalScore} pt</span>
+              <strong>
+                浮いた交通費目安 {importFeedback.estimatedSavedFareYen.toLocaleString()} 円を反映
+              </strong>
+              {importFeedback.memo && (
+                <span>メモ：「{importFeedback.memo.slice(0, 40)}」</span>
+              )}
+            </div>
+            <p className="import-feedback-guide">
+              散歩＆ご褒美に反映済みです。時間があるときに、運賃や「補給・ご褒美」の金額を後から書き込めます。
+            </p>
+            <div className="import-feedback-actions">
+              <button
+                type="button"
+                className="primary-button quest-import-btn"
+                onClick={() =>
+                  onFocusWalk(importFeedback.walkId, { openEditor: true })
+                }
+              >
+                反映された記録を見る・金額を編集 ↓
+              </button>
+              <button
+                type="button"
+                className="secondary-button quest-import-btn"
+                onClick={onFocusRewards}
+              >
+                ご褒美換算を確認する ↑
+              </button>
+              <button
+                type="button"
+                className="inline-reset-link"
+                onClick={onDismissImportFeedback}
+              >
+                閉じる
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Currently linked quest preview */}
       {primaryWalk?.questHandoff && (
         <div className="linked-quest-banner">
@@ -461,7 +611,7 @@ export function QuestsSyncPanel({
           onChange={(e) => setIncludeDistanceAndTrack(e.target.checked)}
         />
         <span>
-          クエスト記録に距離・移動経路が含まれる場合、距離や地図経路もあわせて反映する
+          既存ウォークへ紐づける際、クエスト記録の距離や地図経路もあわせて反映する
         </span>
       </label>
 
@@ -476,9 +626,10 @@ export function QuestsSyncPanel({
         </h3>
         {sameOriginCandidates.length === 0 ? (
           <p className="quests-empty-note">
-            同一オリジン（例：<code>daikihi.github.io</code>）で{" "}
-            <code>sanpo-quests</code> を利用した記録はまだ見つかっていません。下の
-            JSON / テキスト貼り付けやファイル読込からも連携できます。
+            同一オリジンの <code>localStorage</code> に{" "}
+            <code>sanpo-quests</code> のデータが見つかりませんでした。
+            <code>sanpo-quests</code> 側で記録を保存・終了するか、下の JSON /
+            散歩メモを貼り付けて取り込んでください。
           </p>
         ) : (
           <ul className="quest-candidate-list">
@@ -488,7 +639,11 @@ export function QuestsSyncPanel({
       </div>
 
       {/* Fallback: JSON / text paste & file import */}
-      <details className="quests-fallback-details">
+      <details
+        className="quests-fallback-details"
+        open={manualDetailsOpen}
+        onToggle={(e) => setManualDetailsOpen(e.currentTarget.open)}
+      >
         <summary>
           JSON / 散歩メモテキスト貼り付け・ファイル読込（別オリジン・別端末用）
         </summary>

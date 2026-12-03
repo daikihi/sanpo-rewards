@@ -41,9 +41,11 @@ import { QuickPickPanel } from "./QuickPickPanel";
 import {
   QuestImportCandidate,
   adaptQuestCandidateToWalk,
+  findExistingWalkBySessionId,
   formatQuestDistanceKm,
 } from "./questsSync";
-import { QuestsSyncPanel } from "./QuestsSyncPanel";
+import { ImportFeedbackState, QuestsSyncPanel } from "./QuestsSyncPanel";
+import { scrollIntoViewAsync } from "./scrollUtils";
 import { WalkChart } from "./WalkChart";
 import { WalkEditForm, WalkEditPatch } from "./WalkEditForm";
 import { WalkMap } from "./WalkMap";
@@ -77,8 +79,18 @@ export function App() {
   const [draftQuestHandoff, setDraftQuestHandoff] =
     useState<QuestHandoff | null>(null);
   const [quickPickFocusTrigger, setQuickPickFocusTrigger] = useState(0);
+  const [importFeedback, setImportFeedback] =
+    useState<ImportFeedbackState | null>(null);
+  const [highlightedWalkId, setHighlightedWalkId] = useState<string | null>(
+    null
+  );
   const quickPickSectionRef = useRef<HTMLElement>(null);
   const walkFormSectionRef = useRef<HTMLElement>(null);
+  const rewardsSectionRef = useRef<HTMLElement>(null);
+  const rewardsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const walkItemRefs = useRef<Map<string, HTMLLIElement>>(new Map());
+  const scrollRequestIdRef = useRef(0);
+  const highlightTimerRef = useRef<number | null>(null);
   const [mode, setMode] = useState<"single" | "cumulative">("single");
   const [selectedWalkId, setSelectedWalkId] = useState<string>(
     () => walks[0]?.id ?? ""
@@ -244,14 +256,75 @@ export function App() {
     [quickPicks]
   );
 
-  const handleJumpToPendingQuickPicks = () => {
-    quickPickSectionRef.current?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-      block: "start",
-    });
+  const unreviewedImportedWalks = useMemo(
+    () => activeWalks.filter((w) => w.needsCostReview),
+    [activeWalks]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleJumpToPendingQuickPicks = async () => {
+    const el = quickPickSectionRef.current;
+    if (!el) return;
+    const reqId = ++scrollRequestIdRef.current;
+    await scrollIntoViewAsync(el, { block: "start" });
+    if (reqId !== scrollRequestIdRef.current) return;
     setQuickPickFocusTrigger((n) => n + 1);
+  };
+
+  const handleFocusWalk = async (
+    walkId: string,
+    options?: { openEditor?: boolean }
+  ) => {
+    setSelectedWalkId(walkId);
+    setMode("single");
+    if (options?.openEditor) {
+      setEditingWalkId(walkId);
+    }
+
+    const reqId = ++scrollRequestIdRef.current;
+    // Wait a tick so React flushes newly mounted card/editor DOM nodes
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => resolve());
+    });
+    if (reqId !== scrollRequestIdRef.current) return;
+
+    const targetEl = walkItemRefs.current.get(walkId);
+    if (!targetEl) return;
+
+    await scrollIntoViewAsync(targetEl, { block: "center" });
+    if (reqId !== scrollRequestIdRef.current) return;
+
+    setHighlightedWalkId(walkId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedWalkId((curr) => (curr === walkId ? null : curr));
+    }, 2600);
+
+    const focusTarget =
+      targetEl.querySelector<HTMLElement>(
+        options?.openEditor
+          ? 'input[name="plannedFareYen"], .walk-log-title-button'
+          : ".walk-log-title-button"
+      ) ?? targetEl;
+    focusTarget.focus({ preventScroll: true });
+  };
+
+  const handleFocusRewards = async () => {
+    const section = rewardsSectionRef.current;
+    if (!section) return;
+    const reqId = ++scrollRequestIdRef.current;
+    await scrollIntoViewAsync(section, { block: "start" });
+    if (reqId !== scrollRequestIdRef.current) return;
+    rewardsHeadingRef.current?.focus({ preventScroll: true });
   };
 
   const handleQuickPickAdd = (category: QuickPickCategory, memo: string) => {
@@ -318,6 +391,8 @@ export function App() {
   };
 
   const handleImportQuestAsWalk = (candidate: QuestImportCandidate) => {
+    const wasDuplicate =
+      findExistingWalkBySessionId(walks, candidate.handoff.sessionId) !== null;
     const newWalk = adaptQuestCandidateToWalk(candidate, {
       farePerKmYen: settings.farePerKmYen,
     });
@@ -326,6 +401,21 @@ export function App() {
     setSelectedWalkId(newWalk.id);
     setMode("single");
     setEditingWalkId(null);
+    setImportFeedback({
+      walkId: newWalk.id,
+      walkTitle: newWalk.title,
+      date: newWalk.date,
+      sessionId: candidate.handoff.sessionId,
+      distanceKm: newWalk.distanceKm,
+      totalScore: candidate.handoff.totalScore,
+      estimatedSavedFareYen: Math.max(
+        0,
+        newWalk.plannedFareYen - newWalk.actualFareYen
+      ),
+      memo: newWalk.memo ?? "",
+      importedCount: 1,
+      wasDuplicate,
+    });
   };
 
   const handleImportQuestBatch = (candidates: QuestImportCandidate[]) => {
@@ -338,11 +428,28 @@ export function App() {
         walkId: `walk-sq-${now.getTime()}-${idx}`,
       })
     );
+    const totalEstimatedFare = createdWalks.reduce(
+      (acc, w) => acc + Math.max(0, w.plannedFareYen - w.actualFareYen),
+      0
+    );
+    const first = createdWalks[0];
     setWalks((prev) => [...createdWalks, ...prev]);
     setIsSampleMode(false);
-    setSelectedWalkId(createdWalks[0].id);
+    setSelectedWalkId(first.id);
     setMode("single");
     setEditingWalkId(null);
+    setImportFeedback({
+      walkId: first.id,
+      walkTitle: first.title,
+      date: first.date,
+      sessionId: candidates[0].handoff.sessionId,
+      distanceKm: first.distanceKm,
+      totalScore: candidates[0].handoff.totalScore,
+      estimatedSavedFareYen: totalEstimatedFare,
+      memo: first.memo ?? "",
+      importedCount: createdWalks.length,
+      wasDuplicate: false,
+    });
   };
 
   const handleUpdateWalk = (walkId: string, patch: WalkEditPatch) => {
@@ -549,6 +656,12 @@ export function App() {
       if (selectedWalkId === targetId) {
         setSelectedWalkId(nextList[0]?.id ?? "");
       }
+      if (editingWalkId === targetId) {
+        setEditingWalkId(null);
+      }
+      if (importFeedback?.walkId === targetId) {
+        setImportFeedback(null);
+      }
     }
     setPendingDeleteWalk(null);
   };
@@ -593,10 +706,39 @@ export function App() {
           </div>
           <button
             type="button"
-            onClick={handleJumpToPendingQuickPicks}
+            onClick={() => {
+              void handleJumpToPendingQuickPicks();
+            }}
             className="pending-badge-jump-button"
           >
             金額を入力する ↓
+          </button>
+        </div>
+      )}
+
+      {unreviewedImportedWalks.length > 0 && (
+        <div className="review-reminder-banner" role="status" aria-live="polite">
+          <div className="pending-badge-text">
+            <span className="review-badge-count" aria-hidden="true">
+              {unreviewedImportedWalks.length}
+            </span>
+            <span>
+              <strong>
+                金額が目安のままの取込記録が {unreviewedImportedWalks.length} 件
+              </strong>
+              あります。空いた時間に運賃や「補給・ご褒美」を書き込めます。
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              void handleFocusWalk(unreviewedImportedWalks[0].id, {
+                openEditor: true,
+              });
+            }}
+            className="review-reminder-jump-button"
+          >
+            金額を書き込む ↓
           </button>
         </div>
       )}
@@ -731,9 +873,17 @@ export function App() {
         onDelete={handleQuickPickDelete}
       />
 
-      <section className="section-block" aria-label="ご褒美換算パターン">
+      <section
+        ref={rewardsSectionRef}
+        className="section-block"
+        aria-label="ご褒美換算パターン"
+      >
         <div className="section-header">
-          <h2 className="section-title">
+          <h2
+            ref={rewardsHeadingRef}
+            tabIndex={-1}
+            className="section-title"
+          >
             <span aria-hidden="true">🎁</span>
             <span>ご褒美換算パターン</span>
           </h2>
@@ -872,6 +1022,14 @@ export function App() {
         summary={summary}
         farePerKmYen={settings.farePerKmYen}
         draftQuestHandoff={draftQuestHandoff}
+        importFeedback={importFeedback}
+        onDismissImportFeedback={() => setImportFeedback(null)}
+        onFocusWalk={(walkId, opts) => {
+          void handleFocusWalk(walkId, opts);
+        }}
+        onFocusRewards={() => {
+          void handleFocusRewards();
+        }}
         onImportAsNewWalk={handleImportQuestAsWalk}
         onImportBatch={handleImportQuestBatch}
         onAttachToWalk={handleAttachQuestToWalk}
@@ -1069,7 +1227,15 @@ export function App() {
               return (
                 <li
                   key={w.id}
-                  className={`walk-log-item${isSelected ? " is-selected" : ""}${w.needsCostReview ? " needs-review" : ""}`}
+                  ref={(node) => {
+                    if (node) {
+                      walkItemRefs.current.set(w.id, node);
+                    } else {
+                      walkItemRefs.current.delete(w.id);
+                    }
+                  }}
+                  tabIndex={-1}
+                  className={`walk-log-item${isSelected ? " is-selected" : ""}${w.needsCostReview ? " needs-review" : ""}${highlightedWalkId === w.id ? " is-just-focused" : ""}`}
                 >
                   <div className="walk-log-row">
                     <div className="walk-log-main">

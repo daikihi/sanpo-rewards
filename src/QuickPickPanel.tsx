@@ -61,13 +61,20 @@ export function QuickPickPanel({
 
   useEffect(() => {
     if (focusTrigger > 0) {
-      firstAmountInputRef.current?.focus();
+      firstAmountInputRef.current?.focus({ preventScroll: true });
     }
   }, [focusTrigger]);
 
   const getRowDraft = (item: QuickPickItem): PendingRowDraft => {
     const existing = rowDrafts[item.id];
-    if (existing) return existing;
+    if (existing) {
+      const targetStillValid =
+        existing.targetWalkId === DRAFT_WALK_TARGET_ID ||
+        walks.some((w) => w.id === existing.targetWalkId);
+      return targetStillValid
+        ? existing
+        : { ...existing, targetWalkId: resolvedDefaultTarget };
+    }
     return {
       amountText: item.amountYen !== null ? String(item.amountYen) : "",
       category: item.category,
