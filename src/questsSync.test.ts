@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { summarizeWalks } from "./calculator";
 import { DEFAULT_RULES } from "./presets";
 import {
   SANPO_QUESTS_STORAGE_KEYS,
+  adaptQuestCandidateToWalk,
   buildCombinedSummaryText,
+  findExistingWalkBySessionId,
+  parseSanpoQuestsImportInput,
+  parseSanpoQuestsSessionObject,
   parseSanpoQuestsTextOrJson,
   scanSameOriginQuestsStorage,
 } from "./questsSync";
@@ -145,5 +150,155 @@ describe("sanpo-quests sync & combined summary builder", () => {
     expect(text).toContain("踏切を2回わたる：+25pt [達成×1]");
     expect(text).toContain("商店街の路地が面白かった");
     expect(text).toContain("#SanpoRewards #SanpoQuests");
+  });
+
+  it("tolerates empty track, missing rules, eventLogs memos, warpSegments, and large distances", () => {
+    const resilientSession = {
+      id: "sq-long-warp-01",
+      startedAt: "2026-12-01T00:00:00Z",
+      completedAt: "2026-12-01T06:30:00Z",
+      totalDistanceMeters: 42195,
+      track: [],
+      memo: "",
+      eventLogs: [
+        { type: "memo", memo: "川沿いのパン屋で休憩" },
+        { type: "note", text: "夕方の商店街が最高だった" },
+        { type: "memo", memo: "川沿いのパン屋で休憩" }, // duplicate
+        { type: "system" }, // no text
+        "ゴール前でコーヒー",
+      ],
+      warpSegments: [
+        { from: "A駅", to: "B駅", distanceMeters: 4800 },
+        { label: "地下鉄移動", distanceKm: 2.2 },
+      ],
+    };
+
+    const parsed = parseSanpoQuestsSessionObject(resilientSession, "json");
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    expect(parsed.candidate.trackPoints).toEqual([]);
+    expect(parsed.candidate.handoff.sessionId).toBe("sq-long-warp-01");
+    expect(parsed.candidate.handoff.distanceMeters).toBe(42195);
+    expect(parsed.candidate.handoff.durationMinutes).toBe(390);
+    expect(parsed.candidate.handoff.warpSegmentCount).toBe(2);
+    expect(parsed.candidate.handoff.warpDistanceMeters).toBe(7000);
+    expect(parsed.candidate.handoff.memo).toBe(
+      "川沿いのパン屋で休憩 / 夕方の商店街が最高だった / ゴール前でコーヒー"
+    );
+
+    const walk = adaptQuestCandidateToWalk(parsed.candidate, {
+      farePerKmYen: 65,
+      walkId: "walk-test-long",
+    });
+
+    expect(walk).toMatchObject({
+      id: "walk-test-long",
+      date: "2026-12-01",
+      distanceKm: 42.2,
+      plannedFareYen: 2743, // Math.round(42.2 * 65)
+      actualFareYen: 0,
+      sustenanceCostYen: 0,
+      rewardSpentYen: 0,
+      steps: 59080, // Math.round(42.2 * 1400)
+      durationMinutes: 390,
+      sourceApp: "sanpo-quests",
+      sourceSessionId: "sq-long-warp-01",
+      needsCostReview: true,
+    });
+    expect(walk.title).toContain("川沿いのパン屋で休憩");
+
+    const summary = summarizeWalks([walk]);
+    expect(summary.grossSavedFareYen).toBe(2743);
+    expect(summary.rewardRemainingYen).toBe(2743);
+  });
+
+  it("computes distance and duration from track points when totalDistanceMeters is omitted", () => {
+    const trackOnlySession = {
+      id: "sq-track-fallback",
+      track: [
+        { latitude: 35.6812, longitude: 139.7671, timestamp: 1764550800000 },
+        { latitude: 35.6902, longitude: 139.7671, timestamp: 1764552600000 },
+      ],
+    };
+
+    const parsed = parseSanpoQuestsSessionObject(trackOnlySession, "json");
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    expect(parsed.candidate.trackPoints).toHaveLength(2);
+    expect(parsed.candidate.handoff.distanceMeters).toBeGreaterThan(900);
+    expect(parsed.candidate.handoff.durationMinutes).toBe(30);
+
+    const walk = adaptQuestCandidateToWalk(parsed.candidate, {
+      farePerKmYen: 80,
+    });
+    expect(walk.distanceKm).toBeCloseTo(1.0, 1);
+    expect(walk.plannedFareYen).toBe(80);
+    expect(walk.needsCostReview).toBe(true);
+  });
+
+  it("parses JSON arrays and wrapper payloads while skipping broken/duplicate items", () => {
+    const batchJson = JSON.stringify([
+      sampleSessionJson,
+      { ...sampleSessionJson, id: "sq-session-02", totalDistanceMeters: "3200", memo: "2件目" },
+      { ...sampleSessionJson, id: "sq-session-01" }, // duplicate
+      { foo: "not-a-session" }, // invalid
+      null,
+    ]);
+
+    const res = parseSanpoQuestsImportInput(batchJson);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.candidates).toHaveLength(2);
+    expect(res.skippedCount).toBe(3);
+    expect(res.candidates.map((c) => c.handoff.sessionId)).toEqual([
+      "sq-session-01",
+      "sq-session-02",
+    ]);
+    expect(res.candidates[1].handoff.distanceMeters).toBe(3200);
+
+    const invalid = parseSanpoQuestsImportInput('{"foo":"bar"}');
+    expect(invalid.ok).toBe(false);
+  });
+
+  it("detects duplicate imported sessions via sourceSessionId or questHandoff.sessionId", () => {
+    const parsed = parseSanpoQuestsSessionObject(sampleSessionJson, "json");
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const importedWalk = adaptQuestCandidateToWalk(parsed.candidate, {
+      farePerKmYen: 65,
+      walkId: "walk-imported-1",
+    });
+
+    const legacyLinkedWalk: WalkInput = {
+      id: "walk-legacy-linked",
+      date: "2026-11-29",
+      title: "旧形式リンク",
+      plannedFareYen: 400,
+      actualFareYen: 0,
+      sustenanceCostYen: 0,
+      rewardSpentYen: 0,
+      distanceKm: 5,
+      steps: 7000,
+      durationMinutes: 60,
+      detourCount: 1,
+      questHandoff: {
+        ...parsed.candidate.handoff,
+        sessionId: "sq-legacy-99",
+      },
+    };
+
+    expect(
+      findExistingWalkBySessionId([importedWalk, legacyLinkedWalk], "sq-session-01")?.id
+    ).toBe("walk-imported-1");
+    expect(
+      findExistingWalkBySessionId([importedWalk, legacyLinkedWalk], "sq-legacy-99")?.id
+    ).toBe("walk-legacy-linked");
+    expect(
+      findExistingWalkBySessionId([importedWalk, legacyLinkedWalk], "sq-not-found")
+    ).toBeNull();
   });
 });

@@ -72,6 +72,10 @@ describe("v0.2 storage schema & nullable migration", () => {
       durationMinutes: 75,
       detourCount: 2,
       schemaVersion: CURRENT_SCHEMA_VERSION,
+      memo: "",
+      sourceApp: null,
+      sourceSessionId: null,
+      needsCostReview: false,
       trackPoints: [],
       quickPicks: [],
       questHandoff: null,
@@ -186,5 +190,81 @@ describe("v0.2 storage schema & nullable migration", () => {
     expect(normalizeTrackPoint({ lat: "nan", lng: 139 })).toBeNull();
     expect(normalizeQuickPick(null, 0)).toBeNull();
     expect(normalizeQuestHandoff({ totalScore: 100 })).toBeNull();
+  });
+
+  it("backfills sourceApp/sourceSessionId from questHandoff and round-trips needsCostReview & memo", () => {
+    const storage = createMemoryStorage();
+    const rawWalks = [
+      {
+        id: "walk-legacy-quest",
+        date: "2026-11-28",
+        title: "v0.2 初期の連携記録",
+        plannedFareYen: 520,
+        actualFareYen: 0,
+        sustenanceCostYen: 140,
+        rewardSpentYen: 300,
+        distanceKm: 8.0,
+        durationMinutes: 90,
+        detourCount: 1,
+        // sourceApp / sourceSessionId / needsCostReview / memo omitted
+        questHandoff: {
+          sourceApp: "sanpo-quests",
+          sessionId: "sq-backfill-01",
+          totalScore: 115,
+          ruleSummaries: [],
+          memo: "旧メタメモ",
+        },
+      },
+      {
+        id: "walk-needs-review",
+        date: "2026-12-01",
+        title: "取込直後ウォーク",
+        plannedFareYen: 650,
+        actualFareYen: 0,
+        sustenanceCostYen: 0,
+        rewardSpentYen: 0,
+        distanceKm: 10.0,
+        durationMinutes: 120,
+        detourCount: 0,
+        memo: "あとからカフェ代を入れる",
+        sourceApp: "sanpo-quests",
+        sourceSessionId: "sq-review-02",
+        needsCostReview: true,
+        questHandoff: {
+          sourceApp: "sanpo-quests",
+          sessionId: "sq-review-02",
+          totalScore: 140,
+          warpSegmentCount: 1,
+          warpDistanceMeters: 3100,
+          durationMinutes: 120,
+          eventLogMemos: ["駅前のコーヒー"],
+          ruleSummaries: [],
+          memo: "あとからカフェ代を入れる",
+        },
+      },
+    ];
+
+    storage.setItem(STORAGE_KEY_WALKS, JSON.stringify(rawWalks));
+    const loaded = loadWalks(storage);
+    expect(loaded).toHaveLength(2);
+
+    expect(loaded[0]).toMatchObject({
+      id: "walk-legacy-quest",
+      sourceApp: "sanpo-quests",
+      sourceSessionId: "sq-backfill-01",
+      needsCostReview: false,
+      memo: "",
+    });
+
+    expect(loaded[1]).toMatchObject({
+      id: "walk-needs-review",
+      sourceApp: "sanpo-quests",
+      sourceSessionId: "sq-review-02",
+      needsCostReview: true,
+      memo: "あとからカフェ代を入れる",
+    });
+    expect(loaded[1].questHandoff?.warpSegmentCount).toBe(1);
+    expect(loaded[1].questHandoff?.warpDistanceMeters).toBe(3100);
+    expect(loaded[1].questHandoff?.eventLogMemos).toEqual(["駅前のコーヒー"]);
   });
 });
