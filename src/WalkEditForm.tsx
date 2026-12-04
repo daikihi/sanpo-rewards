@@ -172,11 +172,11 @@ export function WalkEditForm({
       <div className="walk-edit-header">
         <h3 id={headingId} className="walk-edit-title">
           <span aria-hidden="true">✏️</span>
-          <span>金額・内訳をあとから編集</span>
+          <span>金額・内訳を編集</span>
         </h3>
         {walk.needsCostReview && (
           <span className="walk-review-badge">
-            金額は目安・確認して確定できます
+            金額目安・確認して確定
           </span>
         )}
       </div>
@@ -382,14 +382,14 @@ export function WalkEditForm({
 
         <div className="walk-edit-preview" aria-live="polite">
           <span>
-            浮いた交通費：<strong>{previewSaved.toLocaleString()} 円</strong>
+            浮いた交通費：<strong>{previewSaved.toLocaleString()}円</strong>
           </span>
           <span>
-            ご褒美残余枠：<strong>{previewRemaining.toLocaleString()} 円</strong>
+            使えるご褒美：<strong>{previewRemaining.toLocaleString()}円</strong>
           </span>
           <span>
             補給（別枠）：
-            <strong>{Math.round(previewSustenance).toLocaleString()} 円</strong>
+            <strong>{Math.round(previewSustenance).toLocaleString()}円</strong>
           </span>
         </div>
 

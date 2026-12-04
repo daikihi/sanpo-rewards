@@ -114,7 +114,7 @@ export function WalkChart({
         </h2>
         <div className="empty-state" style={{ marginBlockStart: 14 }}>
           <p style={{ margin: onLoadSample ? "0 0 12px" : 0 }}>
-            記録を追加すると、歩いた日だけを並べた「歩数・ケチった交通費・補給代・ご褒美支出」のグラフが表示されます。
+            記録を追加すると、歩数・浮いた交通費・補給代・ご褒美支出の推移グラフが表示されます。
           </p>
           {onLoadSample && (
             <button
@@ -194,7 +194,7 @@ export function WalkChart({
 
   const ticks = Array.from({ length: TICK_COUNT + 1 }, (_, i) => i / TICK_COUNT);
 
-  const chartSummaryText = `全${points.length}回のおさんぽ記録。左軸はケチった交通費・補給代・ご褒美支出（最大${leftAxisMax.toLocaleString()}円）、右軸は歩数（最大${rightAxisMax.toLocaleString()}歩）。`;
+  const chartSummaryText = `全${points.length}回のおさんぽ記録。左軸は浮いた交通費・補給代・ご褒美支出（最大${leftAxisMax.toLocaleString()}円）、右軸は歩数（最大${rightAxisMax.toLocaleString()}歩）。`;
 
   return (
     <section className="panel-card">
@@ -202,29 +202,29 @@ export function WalkChart({
         <div>
           <h2 className="section-title">
             <span aria-hidden="true">📊</span>
-            <span>おさんぽグラフ（歩数 × お金）</span>
+            <span>歩数 × お金の推移</span>
           </h2>
-          <p className="chart-subtitle">
-            歩いた日だけを左から順に並べています。棒グラフがお金（左軸）、折れ線が歩数（右軸）です。
+          <p className="panel-subtitle">
+            棒グラフがお金（左軸）、折れ線が歩数（右軸）。タップで詳細を表示します。
           </p>
         </div>
 
         <div className="chart-legend" aria-label="グラフ凡例">
           <span className="legend-item">
             <span className="legend-swatch legend-swatch--saved" aria-hidden="true" />
-            <span>ケチった交通費（円）</span>
+            <span>浮いた交通費</span>
           </span>
           <span className="legend-item">
             <span className="legend-swatch legend-swatch--sustenance" aria-hidden="true" />
-            <span>補給代（円）</span>
+            <span>補給（別枠）</span>
           </span>
           <span className="legend-item">
             <span className="legend-swatch legend-swatch--reward" aria-hidden="true" />
-            <span>ご褒美支出（円）</span>
+            <span>ご褒美支出</span>
           </span>
           <span className="legend-item">
             <span className="legend-swatch legend-swatch--steps" aria-hidden="true" />
-            <span>歩数（歩）</span>
+            <span>歩数</span>
           </span>
         </div>
       </div>
@@ -483,7 +483,7 @@ export function WalkChart({
               <tr>
                 <th scope="col">日付</th>
                 <th scope="col">タイトル</th>
-                <th scope="col">ケチった交通費</th>
+                <th scope="col">浮いた交通費</th>
                 <th scope="col">補給代</th>
                 <th scope="col">ご褒美支出</th>
                 <th scope="col">歩数</th>

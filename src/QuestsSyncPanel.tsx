@@ -36,7 +36,7 @@ interface QuestsSyncPanelProps {
   rules: RewardRule[];
   summary: WalkSummary;
   farePerKmYen: number;
-  onFarePerKmChange: (nextRate: number) => void;
+  onOpenSettings: () => void;
   draftQuestHandoff: QuestHandoff | null;
   importFeedback: ImportFeedbackState | null;
   onDismissImportFeedback: () => void;
@@ -150,7 +150,7 @@ export function QuestsSyncPanel({
   rules,
   summary,
   farePerKmYen,
-  onFarePerKmChange,
+  onOpenSettings,
   draftQuestHandoff,
   importFeedback,
   onDismissImportFeedback,
@@ -166,7 +166,6 @@ export function QuestsSyncPanel({
   const pasteInputId = useId();
   const fileInputId = useId();
   const includeGeoId = useId();
-  const fareRateInlineId = useId();
 
   const [sameOriginCandidates, setSameOriginCandidates] = useState<
     QuestImportCandidate[]
@@ -272,11 +271,11 @@ export function QuestsSyncPanel({
     if (found.length === 0) {
       setManualDetailsOpen(true);
       setSyncNotice(
-        "同一オリジンの localStorage に sanpo-quests のデータが見つかりませんでした。sanpo-quests 側で記録を保存・終了するか、下の JSON / 散歩メモを貼り付けてください。"
+        "このブラウザ内に Sanpo Quests の結果が見つかりませんでした。下の JSON / 散歩メモ貼り付けから取り込めます。"
       );
     } else {
       setSyncNotice(
-        `同一オリジンの sanpo-quests データを ${found.length} 件検出しました（取り込みボタンを押すまで反映されません）。`
+        `Sanpo Quests の結果を ${found.length} 件見つけました。「取り込む」を押すと反映されます。`
       );
     }
   };
@@ -293,7 +292,7 @@ export function QuestsSyncPanel({
     const skipNote =
       res.skippedCount > 0 ? `（形式外/重複 ${res.skippedCount} 件をスキップ）` : "";
     setSyncNotice(
-      `${res.candidates.length} 件の sanpo-quests セッションを読み取りました${skipNote}。「取り込んでご褒美へ反映」を押すと散歩記録とご褒美換算に即反映されます。`
+      `${res.candidates.length} 件の Quests 結果を読み取りました${skipNote}。「取り込んでおさんぽ追加」を押すと履歴とご褒美に反映されます。`
     );
   };
 
@@ -312,7 +311,7 @@ export function QuestsSyncPanel({
         setParseError("");
         setParsedCandidates(res.candidates);
         setSyncNotice(
-          `ファイル「${file.name}」から ${res.candidates.length} 件のセッションを読み取りました。「取り込んでご褒美へ反映」を押してください。`
+          `ファイル「${file.name}」から ${res.candidates.length} 件の Quests 結果を読み取りました。「取り込んでおさんぽ追加」を押してください。`
         );
       }
       if (fileInputRef.current) {
@@ -417,8 +416,7 @@ export function QuestsSyncPanel({
           </div>
           {existingWalk && (
             <p className="quest-duplicate-note">
-              <span aria-hidden="true">⚠️ </span>
-              すでに「{existingWalk.date} {existingWalk.title}」として取り込み済みです（重複計上に注意）。
+              おさんぽ「{existingWalk.date} {existingWalk.title}」へ取り込み済み
             </p>
           )}
         </div>
@@ -430,7 +428,7 @@ export function QuestsSyncPanel({
                 className="secondary-button quest-import-btn"
                 onClick={() => onFocusWalk(existingWalk.id)}
               >
-                取り込み済みの記録を見る ↓
+                履歴で開く →
               </button>
               {awaitingDuplicateConfirm ? (
                 <div className="quest-duplicate-confirm" role="group" aria-label="重複取り込みの確認">
@@ -455,7 +453,7 @@ export function QuestsSyncPanel({
                   className="inline-reset-link"
                   onClick={() => handleImportNow(candidate, existingWalk, cardKey)}
                 >
-                  別記録として再取り込み
+                  別のおさんぽとして再取り込み
                 </button>
               )}
             </>
@@ -466,7 +464,7 @@ export function QuestsSyncPanel({
                 className="primary-button quest-import-btn"
                 onClick={() => handleImportNow(candidate, null, cardKey)}
               >
-                取り込んでご褒美へ反映
+                取り込んでおさんぽ追加
               </button>
               {primaryWalk && (
                 <button
@@ -474,7 +472,7 @@ export function QuestsSyncPanel({
                   className="secondary-button quest-import-btn"
                   onClick={() => handleExplicitAttach(candidate)}
                 >
-                  選択中の記録に紐づけ
+                  表示中のおさんぽに紐づけ
                 </button>
               )}
               <button
@@ -482,7 +480,7 @@ export function QuestsSyncPanel({
                 className="inline-reset-link"
                 onClick={() => handleExplicitDraft(candidate)}
               >
-                フォーム下書きへ
+                追加フォームへ下書き
               </button>
             </>
           )}
@@ -496,295 +494,324 @@ export function QuestsSyncPanel({
     commandfor: summaryCodeId,
   } as Record<string, string>;
 
+  const unimportedSameOrigin = useMemo(
+    () =>
+      sameOriginCandidates.filter(
+        (c) =>
+          !importedSessionIds.has(c.handoff.sessionId) &&
+          !findExistingWalkBySessionId(allWalks, c.handoff.sessionId)
+      ),
+    [sameOriginCandidates, importedSessionIds, allWalks]
+  );
+
+  const importedSameOrigin = useMemo(
+    () =>
+      sameOriginCandidates.filter(
+        (c) =>
+          importedSessionIds.has(c.handoff.sessionId) ||
+          Boolean(findExistingWalkBySessionId(allWalks, c.handoff.sessionId))
+      ),
+    [sameOriginCandidates, importedSessionIds, allWalks]
+  );
+
   return (
-    <section
-      className="panel-card quests-sync-panel"
-      aria-label="Sanpo Quests 連携と振り返りサマリーコピー"
-    >
-      <div className="section-header">
-        <div>
-          <h2 className="section-title">
-            <span aria-hidden="true">🧭</span>
-            <span>Sanpo Quests 連携 ＆ 散歩終了サマリー</span>
-          </h2>
-          <p className="chart-subtitle">
-            同一オリジンの <code>sanpo-quests</code> 記録やエクスポート JSON / 散歩メモを明示的に取り込み、ご褒美収支と合わせた振り返りをワンタップでコピーできます。
-          </p>
-        </div>
-        <button
-          type="button"
-          className="secondary-button"
-          onClick={handleRescan}
-        >
-          同一オリジンを再スキャン
-        </button>
-      </div>
-
-      {/* Import completion feedback banner */}
-      {importFeedback && (
-        <div
-          className="import-feedback-banner"
-          role="status"
-          aria-live="polite"
-        >
-          <div className="import-feedback-body">
-            <div className="import-feedback-head">
-              <strong>
-                <span aria-hidden="true">🎉 </span>
-                {importFeedback.importedCount > 1
-                  ? `${importFeedback.importedCount} 件の sanpo-quests 記録を取り込みました！`
-                  : `sanpo-quests から「${importFeedback.walkTitle}」を取り込みました！`}
-              </strong>
-              {importFeedback.wasDuplicate && (
-                <span className="walk-review-badge">別記録として再取り込み</span>
-              )}
-            </div>
-            <div className="import-feedback-meta">
-              <span>{importFeedback.date}</span>
-              <span>ID: <code>{importFeedback.sessionId}</code></span>
-              <span>距離 {importFeedback.distanceKm} km</span>
-              <span>スコア {importFeedback.totalScore} pt</span>
-              <strong>
-                浮いた交通費目安 {importFeedback.estimatedSavedFareYen.toLocaleString()} 円を反映
-              </strong>
-              {importFeedback.memo && (
-                <span>メモ：「{importFeedback.memo.slice(0, 40)}」</span>
-              )}
-            </div>
-            <p className="import-feedback-guide">
-              散歩＆ご褒美に反映済みです。時間があるときに、運賃や「補給・ご褒美」の金額を後から書き込めます。
-            </p>
-            <div className="import-feedback-actions">
-              <button
-                type="button"
-                className="primary-button quest-import-btn"
-                onClick={() =>
-                  onFocusWalk(importFeedback.walkId, { openEditor: true })
-                }
-              >
-                反映された記録を見る・金額を編集 ↓
-              </button>
-              <button
-                type="button"
-                className="secondary-button quest-import-btn"
-                onClick={onFocusRewards}
-              >
-                ご褒美換算を確認する ↑
-              </button>
-              <button
-                type="button"
-                className="inline-reset-link"
-                onClick={onDismissImportFeedback}
-              >
-                閉じる
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Currently linked quest preview */}
-      {primaryWalk?.questHandoff && (
-        <div className="linked-quest-banner">
+    <div className="sync-stack">
+      <section
+        className="panel-card quests-sync-panel"
+        aria-label="Sanpo Quests 取り込み"
+      >
+        <div className="section-header">
           <div>
-            <strong>
-              <span aria-hidden="true">✅ </span>
-              「{primaryWalk.title}」に連携中：{primaryWalk.questHandoff.totalScore}pt
-            </strong>
-            <span className="linked-quest-sub">
-              （ルール {primaryWalk.questHandoff.ruleSummaries.length}件・取込方法:{" "}
-              {primaryWalk.questHandoff.importMethod}）
-            </span>
+            <h2 className="section-title">
+              <span aria-hidden="true">🧭</span>
+              <span>Sanpo Quests から取り込む</span>
+            </h2>
+            <p className="panel-subtitle">
+              同じブラウザ内の Quests 結果や、コピーした JSON・散歩メモを取り込めます。
+            </p>
           </div>
           <button
             type="button"
-            className="inline-reset-link"
-            onClick={() => onDetachFromWalk(primaryWalk.id)}
+            className="secondary-button compact-btn"
+            onClick={handleRescan}
           >
-            連携を解除
+            再読み込み
           </button>
         </div>
-      )}
 
-      <div className="quests-options-bar">
-        <div className="quests-rate-control">
-          <label htmlFor={fareRateInlineId} className="quests-rate-label">
-            <span aria-hidden="true">🚃</span>
-            <span>想定運賃の自動計算単価</span>
-          </label>
-          <div className="quests-rate-input-wrap">
-            <input
-              id={fareRateInlineId}
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={2000}
-              step={5}
-              value={farePerKmYen}
-              onChange={(e) => onFarePerKmChange(Number(e.target.value))}
-              className="quests-rate-input"
-            />
-            <span className="quests-rate-unit">円 / km</span>
+        {/* Import completion feedback banner */}
+        {importFeedback && (
+          <div
+            className="import-feedback-banner"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="import-feedback-body">
+              <div className="import-feedback-head">
+                <strong>
+                  <span aria-hidden="true">🎉 </span>
+                  {importFeedback.importedCount > 1
+                    ? `${importFeedback.importedCount} 件をおさんぽ履歴に追加しました`
+                    : `「${importFeedback.walkTitle}」をおさんぽ履歴に追加しました`}
+                </strong>
+                {importFeedback.wasDuplicate && (
+                  <span className="walk-review-badge">再取り込み</span>
+                )}
+              </div>
+              <div className="import-feedback-meta">
+                <span>{importFeedback.date}</span>
+                <span>{importFeedback.distanceKm} km</span>
+                <span>{importFeedback.totalScore} pt</span>
+                <strong>
+                  浮いた交通費目安 {importFeedback.estimatedSavedFareYen.toLocaleString()}円
+                </strong>
+              </div>
+              <p className="import-feedback-guide">
+                ご褒美収支に反映済みです。運賃や補給・ご褒美の実費はあとから編集できます。
+              </p>
+              <div className="import-feedback-actions">
+                <button
+                  type="button"
+                  className="primary-button quest-import-btn"
+                  onClick={() =>
+                    onFocusWalk(importFeedback.walkId, { openEditor: true })
+                  }
+                >
+                  金額を編集する →
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button quest-import-btn"
+                  onClick={onFocusRewards}
+                >
+                  ご褒美を見る →
+                </button>
+                <button
+                  type="button"
+                  className="inline-reset-link"
+                  onClick={onDismissImportFeedback}
+                >
+                  閉じる
+                </button>
+              </div>
+            </div>
           </div>
-          <span className="quests-rate-hint">
-            移動距離 × 単価で想定運賃を自動計算します
-          </span>
-        </div>
-
-        <label htmlFor={includeGeoId} className="quest-option-check">
-          <input
-            id={includeGeoId}
-            type="checkbox"
-            checked={includeDistanceAndTrack}
-            onChange={(e) => setIncludeDistanceAndTrack(e.target.checked)}
-          />
-          <span>
-            既存ウォークへ紐づける際、距離・想定運賃（自動計算）・地図経路もあわせて反映する
-          </span>
-        </label>
-      </div>
-
-      {/* Same-origin localStorage candidates */}
-      <div className="quests-subsection">
-        <h3 className="quick-pick-subheading">
-          <span aria-hidden="true">🔗</span>
-          <span>
-            同一オリジン（<code>localStorage</code>）の sanpo-quests 記録（
-            {sameOriginCandidates.length} 件）
-          </span>
-        </h3>
-        {sameOriginCandidates.length === 0 ? (
-          <p className="quests-empty-note">
-            同一オリジンの <code>localStorage</code> に{" "}
-            <code>sanpo-quests</code> のデータが見つかりませんでした。
-            <code>sanpo-quests</code> 側で記録を保存・終了するか、下の JSON /
-            散歩メモを貼り付けて取り込んでください。
-          </p>
-        ) : (
-          <ul className="quest-candidate-list">
-            {sameOriginCandidates.map((c) => renderCandidateCard(c, "ls"))}
-          </ul>
         )}
-      </div>
 
-      {/* Fallback: JSON / text paste & file import */}
-      <details
-        className="quests-fallback-details"
-        open={manualDetailsOpen}
-        onToggle={(e) => setManualDetailsOpen(e.currentTarget.open)}
-      >
-        <summary>
-          JSON / 散歩メモテキスト貼り付け・ファイル読込（別オリジン・別端末用）
-        </summary>
-        <div className="quests-fallback-body">
-          <div className="quests-file-row">
-            <label htmlFor={pasteInputId} className="quick-pick-memo-label">
-              sanpo-quests のエクスポート JSON またはコピーした散歩メモを貼り付け
-            </label>
-            <label htmlFor={fileInputId} className="secondary-button quests-file-btn">
-              JSON ファイルを選ぶ
-              <input
-                ref={fileInputRef}
-                id={fileInputId}
-                type="file"
-                accept=".json,application/json,text/plain"
-                onChange={handleFileChange}
-                className="sr-only-input"
-              />
-            </label>
-          </div>
-          <textarea
-            id={pasteInputId}
-            rows={4}
-            className="quests-paste-textarea"
-            value={pasteText}
-            onChange={(e) => {
-              setPasteText(e.target.value);
-              setParseError("");
-            }}
-            placeholder='{"id":"...","totalScore":120,"rules":[...]} または 【Sanpo Quests 散歩メモ】...'
-          />
-          <div className="quests-paste-actions">
+        {/* Currently linked quest preview */}
+        {primaryWalk?.questHandoff && (
+          <div className="linked-quest-banner">
+            <div>
+              <strong>
+                <span aria-hidden="true">✅ </span>
+                表示中のおさんぽと連携中（{primaryWalk.questHandoff.totalScore}pt）
+              </strong>
+            </div>
             <button
               type="button"
-              className="secondary-button"
-              onClick={handleParseManualInput}
+              className="inline-reset-link"
+              onClick={() => onDetachFromWalk(primaryWalk.id)}
             >
-              内容を読み取る
+              解除
             </button>
-            {pasteText && (
-              <button
-                type="button"
-                className="inline-reset-link"
-                onClick={() => {
-                  setPasteText("");
-                  setParsedCandidates([]);
-                  setParseError("");
-                }}
-              >
-                入力をクリア
-              </button>
-            )}
           </div>
-          {parseError && (
-            <p className="quick-pick-error" role="alert">
-              {parseError}
+        )}
+
+        <div className="quests-options-bar">
+          <div className="quests-rate-summary">
+            <span>
+              🚃 想定運賃の自動計算：<strong>{farePerKmYen} 円/km</strong>
+            </span>
+            <button
+              type="button"
+              className="inline-reset-link"
+              onClick={onOpenSettings}
+            >
+              設定で変更
+            </button>
+          </div>
+
+          <label htmlFor={includeGeoId} className="quest-option-check">
+            <input
+              id={includeGeoId}
+              type="checkbox"
+              checked={includeDistanceAndTrack}
+              onChange={(e) => setIncludeDistanceAndTrack(e.target.checked)}
+            />
+            <span>既存のおさんぽへ紐づける際、距離・想定運賃・経路も反映する</span>
+          </label>
+        </div>
+
+        {/* Same-origin localStorage candidates: separate unimported vs already imported */}
+        <div className="quests-subsection">
+          <h3 className="quick-pick-subheading">
+            <span aria-hidden="true">🔗</span>
+            <span>
+              見つかった Quests 結果（{sameOriginCandidates.length} 件）
+            </span>
+          </h3>
+          {sameOriginCandidates.length === 0 ? (
+            <p className="quests-empty-note">
+              自動検出された Quests 結果はまだありません。Sanpo Quests で終了するか、下の JSON・散歩メモ貼り付けから取り込んでください。
             </p>
-          )}
-          {parsedCandidates.length > 0 && (
-            <div className="quests-parsed-results">
-              {parsedCandidates.length > 1 && (
-                <div className="quests-batch-row">
-                  <span className="quests-batch-label">
-                    読み取り結果：{parsedCandidates.length} 件
-                  </span>
-                  {(() => {
-                    const unimported = parsedCandidates.filter(
-                      (c) =>
-                        !importedSessionIds.has(c.handoff.sessionId) &&
-                        !findExistingWalkBySessionId(
-                          allWalks,
-                          c.handoff.sessionId
-                        )
-                    );
-                    if (unimported.length < 2) return null;
-                    return (
-                      <button
-                        type="button"
-                        className="primary-button quest-import-btn"
-                        onClick={() => onImportBatch(unimported)}
-                      >
-                        未取り込み {unimported.length} 件をまとめて取り込む
-                      </button>
-                    );
-                  })()}
-                </div>
+          ) : (
+            <>
+              {unimportedSameOrigin.length > 0 ? (
+                <ul className="quest-candidate-list">
+                  {unimportedSameOrigin.map((c) => renderCandidateCard(c, "ls"))}
+                </ul>
+              ) : (
+                <p className="quests-all-imported-note" role="status">
+                  <span aria-hidden="true">✅ </span>
+                  見つかった Quests 結果（{importedSameOrigin.length} 件）はすべて取り込み済みです。
+                </p>
               )}
-              <ul className="quest-candidate-list">
-                {parsedCandidates.map((c) => renderCandidateCard(c, "manual"))}
-              </ul>
-            </div>
+
+              {importedSameOrigin.length > 0 && (
+                <details className="quests-imported-details">
+                  <summary>
+                    取り込み済みの Quests 結果を見る（{importedSameOrigin.length} 件）
+                  </summary>
+                  <ul
+                    className="quest-candidate-list"
+                    style={{ marginBlockStart: 8 }}
+                  >
+                    {importedSameOrigin.map((c) => renderCandidateCard(c, "ls"))}
+                  </ul>
+                </details>
+              )}
+            </>
           )}
         </div>
-      </details>
 
-      {syncNotice && (
-        <p className="quick-pick-status" role="status" aria-live="polite" style={{ marginBlockStart: 10 }}>
-          {syncNotice}
-        </p>
-      )}
+        {/* Fallback: JSON / text paste & file import */}
+        <details
+          className="quests-fallback-details"
+          open={manualDetailsOpen}
+          onToggle={(e) => setManualDetailsOpen(e.currentTarget.open)}
+        >
+          <summary>JSON / 散歩メモ貼り付け・ファイル読込</summary>
+          <div className="quests-fallback-body">
+            <div className="quests-file-row">
+              <label htmlFor={pasteInputId} className="quick-pick-memo-label">
+                エクスポート JSON またはコピーした散歩メモを貼り付け
+              </label>
+              <label
+                htmlFor={fileInputId}
+                className="secondary-button quests-file-btn"
+              >
+                ファイルを選ぶ
+                <input
+                  ref={fileInputRef}
+                  id={fileInputId}
+                  type="file"
+                  accept=".json,application/json,text/plain"
+                  onChange={handleFileChange}
+                  className="sr-only-input"
+                />
+              </label>
+            </div>
+            <textarea
+              id={pasteInputId}
+              rows={4}
+              className="quests-paste-textarea"
+              value={pasteText}
+              onChange={(e) => {
+                setPasteText(e.target.value);
+                setParseError("");
+              }}
+              placeholder='{"id":"...","totalScore":120,"rules":[...]} または 【Sanpo Quests 散歩メモ】...'
+            />
+            <div className="quests-paste-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={handleParseManualInput}
+              >
+                内容を読み取る
+              </button>
+              {pasteText && (
+                <button
+                  type="button"
+                  className="inline-reset-link"
+                  onClick={() => {
+                    setPasteText("");
+                    setParsedCandidates([]);
+                    setParseError("");
+                  }}
+                >
+                  クリア
+                </button>
+              )}
+            </div>
+            {parseError && (
+              <p className="quick-pick-error" role="alert">
+                {parseError}
+              </p>
+            )}
+            {parsedCandidates.length > 0 && (
+              <div className="quests-parsed-results">
+                {parsedCandidates.length > 1 && (
+                  <div className="quests-batch-row">
+                    <span className="quests-batch-label">
+                      読み取り結果：{parsedCandidates.length} 件
+                    </span>
+                    {(() => {
+                      const unimported = parsedCandidates.filter(
+                        (c) =>
+                          !importedSessionIds.has(c.handoff.sessionId) &&
+                          !findExistingWalkBySessionId(
+                            allWalks,
+                            c.handoff.sessionId
+                          )
+                      );
+                      if (unimported.length < 2) return null;
+                      return (
+                        <button
+                          type="button"
+                          className="primary-button quest-import-btn"
+                          onClick={() => onImportBatch(unimported)}
+                        >
+                          未取り込み {unimported.length} 件をまとめて取り込む
+                        </button>
+                      );
+                    })()}
+                  </div>
+                )}
+                <ul className="quest-candidate-list">
+                  {parsedCandidates.map((c) => renderCandidateCard(c, "manual"))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </details>
 
-      {/* 5.4 Walk-end Combined Summary Copy */}
-      <div className="summary-copy-block">
+        {syncNotice && (
+          <p
+            className="quick-pick-status"
+            role="status"
+            aria-live="polite"
+            style={{ marginBlockStart: 10 }}
+          >
+            {syncNotice}
+          </p>
+        )}
+      </section>
+
+      {/* Walk-end Combined Summary Copy as its own clear card */}
+      <section
+        className="panel-card summary-copy-card"
+        aria-label="振り返りサマリーコピー"
+      >
         <div className="summary-copy-header">
           <div>
-            <h3 className="quick-pick-subheading" style={{ marginBlockEnd: 2 }}>
+            <h2 className="section-title">
               <span aria-hidden="true">📋</span>
-              <span>散歩終了時の Quests 連携サマリー（note・散歩日記用）</span>
-            </h3>
-            <p className="chart-subtitle" style={{ margin: 0 }}>
-              浮いた交通費・補給別枠・ご褒美換算結果
-              {activeQuestHandoff ? " ＋ Quests スコア・ルール結果" : ""}
+              <span>振り返りサマリー（日記・note用）</span>
+            </h2>
+            <p className="panel-subtitle">
+              浮いた交通費・補給別枠・ご褒美換算
+              {activeQuestHandoff ? " ＋ Quests 結果" : ""}
               をまとめてコピーできます。
             </p>
           </div>
@@ -801,7 +828,7 @@ export function QuestsSyncPanel({
               <span className="copy-icon-done" aria-hidden="true">
                 ✅
               </span>
-              <span>サマリーをコピー</span>
+              <span>コピーする</span>
             </button>
             <span className="copy-tip" role="status" />
           </span>
@@ -810,7 +837,7 @@ export function QuestsSyncPanel({
         <pre className="summary-preview-pre" tabIndex={0}>
           <code id={summaryCodeId}>{combinedSummaryText}</code>
         </pre>
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }

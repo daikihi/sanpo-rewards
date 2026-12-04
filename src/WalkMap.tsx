@@ -542,10 +542,10 @@ export function WalkMap({
         <div>
           <h2 className="section-title">
             <span aria-hidden="true">🗺️</span>
-            <span>おさんぽ地図（経路・鉄道網）</span>
+            <span>おさんぽ地図</span>
           </h2>
-          <p className="chart-subtitle">
-            数km〜10km圏スケールで移動経路と鉄道網（地上・地下鉄）を表示します。画面を開いている間のワンショット取得・軽量サンプリングに対応。
+          <p className="panel-subtitle">
+            現在地やタップで経路を記録し、距離から想定運賃を自動計算できます。
           </p>
         </div>
 
@@ -557,7 +557,7 @@ export function WalkMap({
               aria-pressed={effectiveViewMode === "active"}
               onClick={() => setViewMode("active")}
             >
-              今の経路（{activeTrack.length}点）
+              今 ({activeTrack.length})
             </button>
             <button
               type="button"
@@ -565,19 +565,20 @@ export function WalkMap({
               aria-pressed={effectiveViewMode === "selected"}
               onClick={() => setViewMode("selected")}
             >
-              選択ウォークの経路
+              選択中
             </button>
           </div>
         )}
       </div>
 
-      <div className="map-toolbar">
+      {/* Primary recording controls */}
+      <div className="map-toolbar-primary">
         <button
           type="button"
           className="primary-button map-tool-btn"
           onClick={() => recordOneShotPosition("manual", true)}
         >
-          <span aria-hidden="true">📍 </span>現在地を1点記録
+          <span aria-hidden="true">📍</span>現在地をマーク
         </button>
         <button
           type="button"
@@ -585,41 +586,43 @@ export function WalkMap({
           aria-pressed={isSampling}
           onClick={() => setIsSampling((prev) => !prev)}
         >
-          <span aria-hidden="true">{isSampling ? "⏹ " : "▶️ "}</span>
-          {isSampling ? "軽量記録を停止" : "軽量記録を開始（20秒間隔）"}
+          <span aria-hidden="true">{isSampling ? "⏹" : "▶️"}</span>
+          {isSampling ? "計測を停止" : "20秒ごと計測"}
         </button>
+      </div>
+
+      {/* Secondary map utilities */}
+      <div className="map-toolbar-secondary">
         <button
           type="button"
-          className={`secondary-button map-tool-btn${tapAddMode ? " is-active-tool" : ""}`}
+          className={`map-chip-btn${tapAddMode ? " is-active-tool" : ""}`}
           aria-pressed={tapAddMode}
           onClick={() => setTapAddMode((prev) => !prev)}
         >
-          <span aria-hidden="true">✏️ </span>
-          {tapAddMode ? "地図タップ追加：ON" : "地図タップで点追加"}
+          ✏️ {tapAddMode ? "タップ追加 ON" : "タップ追加"}
         </button>
         <button
           type="button"
-          className={`secondary-button map-tool-btn${isSubwayZoomVisible ? " is-active-tool" : ""}`}
+          className={`map-chip-btn${isSubwayZoomVisible ? " is-active-tool" : ""}`}
           aria-pressed={isSubwayZoomVisible}
           onClick={handleToggleSubwayZoom}
         >
-          <span aria-hidden="true">🚇 </span>
-          {isSubwayZoomVisible ? "広域スケールに戻す" : "地下鉄を表示（拡大）"}
+          🚇 {isSubwayZoomVisible ? "広域に戻す" : "地下鉄拡大"}
         </button>
         <button
           type="button"
-          className="secondary-button map-tool-btn"
+          className="map-chip-btn"
           onClick={handleFitBounds}
         >
-          全体を表示
+          全体表示
         </button>
         {activeTrack.length > 0 && effectiveViewMode === "active" && (
           <button
             type="button"
-            className="delete-outline-button"
+            className="map-chip-btn is-danger"
             onClick={handleClearTrack}
           >
-            経路クリア
+            クリア
           </button>
         )}
       </div>
@@ -638,11 +641,11 @@ export function WalkMap({
           <div className="map-legend" aria-label="地図の凡例">
             <span className="map-legend-item">
               <span className="map-swatch map-swatch--track" aria-hidden="true" />
-              移動経路
+              経路
             </span>
             <span className="map-legend-item">
               <span className="map-swatch map-swatch--start" aria-hidden="true" />
-              スタート
+              開始
             </span>
             <span className="map-legend-item">
               <span className="map-swatch map-swatch--current" aria-hidden="true" />
@@ -650,46 +653,37 @@ export function WalkMap({
             </span>
             <span className="map-legend-item">
               <span className="map-swatch map-swatch--rail" aria-hidden="true" />
-              地上鉄道
-            </span>
-            <span className="map-legend-item">
-              <span className="map-swatch map-swatch--rail-tunnel" aria-hidden="true" />
-              鉄道（地下区間）
+              鉄道
             </span>
             <span className="map-legend-item">
               <span className="map-swatch map-swatch--subway" aria-hidden="true" />
-              地下鉄{isSubwayZoomVisible ? "" : "（拡大で表示）"}
+              地下鉄{isSubwayZoomVisible ? "" : "(拡大時)"}
             </span>
           </div>
-          <p className="map-subway-note">
-            ※ 地下鉄路線は地図データの仕様上、ズーム拡大（z14以上）しないと表示されません（上の「地下鉄を表示（拡大）」ボタンでも切り替えられます）。
-          </p>
         </div>
       )}
 
       <div className="map-footer-bar">
         <div className="map-metrics">
-          <span>
+          <strong>計測 {displayedDistanceKm} km</strong>
+          <span className="map-metrics-sub">
             {effectiveViewMode === "selected" && selectedWalkTitle
-              ? `表示中：${selectedWalkTitle}`
-              : `記録点：${displayedTrack.length} 点`}
-          </span>
-          <strong>計測距離：{displayedDistanceKm} km</strong>
-          <span>
-            想定運賃目安（{farePerKmYen}円/km）：
-            <strong>{estimatedFareYen.toLocaleString()} 円</strong>
+              ? selectedWalkTitle
+              : `${displayedTrack.length}点`}
+            {" ・ "}
+            運賃目安 {estimatedFareYen.toLocaleString()}円
           </span>
         </div>
 
         <button
           type="button"
-          className="secondary-button map-apply-btn"
+          className="primary-button map-apply-btn"
           disabled={displayedTrack.length < 2}
           onClick={() =>
             onApplyDistanceToForm(displayedDistanceKm, displayedTrack)
           }
         >
-          この距離（{displayedDistanceKm} km）をフォームへ反映
+          この距離でおさんぽを追加
         </button>
       </div>
 

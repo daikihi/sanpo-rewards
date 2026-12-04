@@ -152,15 +152,15 @@ export function QuickPickPanel({
         <div>
           <h2 className="section-title">
             <span aria-hidden="true">⚡</span>
-            <span>買ったときにポチッ（あとから金額入力）</span>
+            <span>買ったときにポチッ</span>
           </h2>
-          <p className="chart-subtitle">
-            散歩中はボタンを1回押すだけ。金額や種別（ご褒美 / 補給）は休憩中や帰宅後にまとめて確定できます。
+          <p className="panel-subtitle">
+            散歩中は1タップだけ。金額はあとからまとめて入力できます。
           </p>
         </div>
         {pendingItems.length > 0 && (
           <span className="pending-count-pill">
-            未入力 {pendingItems.length} 件
+            未入力 {pendingItems.length}
           </span>
         )}
       </div>

@@ -46,11 +46,21 @@ import {
 } from "./questsSync";
 import { ImportFeedbackState, QuestsSyncPanel } from "./QuestsSyncPanel";
 import { scrollIntoViewAsync } from "./scrollUtils";
+import { SettingsDialog } from "./SettingsDialog";
+import { WalkAddDialog } from "./WalkAddDialog";
 import { WalkChart } from "./WalkChart";
 import { WalkEditForm, WalkEditPatch } from "./WalkEditForm";
 import { WalkMap } from "./WalkMap";
 
+type AppTab = "rewards" | "walk" | "logs" | "sync";
+
 const PATTERN_LABELS: Record<PresetPatternId, string> = {
+  instant: "即席",
+  accumulate: "積立",
+  distance_linked: "距離",
+};
+
+const PATTERN_FULL_LABELS: Record<PresetPatternId, string> = {
   instant: "即席ご褒美",
   accumulate: "ためる・積立",
   distance_linked: "距離連動",
@@ -78,6 +88,14 @@ export function App() {
   const [draftTrackPoints, setDraftTrackPoints] = useState<TrackPoint[]>([]);
   const [draftQuestHandoff, setDraftQuestHandoff] =
     useState<QuestHandoff | null>(null);
+
+  // Navigation & overlay state
+  const [activeTab, setActiveTab] = useState<AppTab>("rewards");
+  const [logsView, setLogsView] = useState<"list" | "chart">("list");
+  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSpendOpen, setIsSpendOpen] = useState(false);
+
   const [quickPickFocusTrigger, setQuickPickFocusTrigger] = useState(0);
   const [importFeedback, setImportFeedback] =
     useState<ImportFeedbackState | null>(null);
@@ -85,9 +103,6 @@ export function App() {
     null
   );
   const quickPickSectionRef = useRef<HTMLElement>(null);
-  const walkFormSectionRef = useRef<HTMLElement>(null);
-  const rewardsSectionRef = useRef<HTMLElement>(null);
-  const rewardsHeadingRef = useRef<HTMLHeadingElement>(null);
   const walkItemRefs = useRef<Map<string, HTMLLIElement>>(new Map());
   const scrollRequestIdRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
@@ -96,17 +111,18 @@ export function App() {
     () => walks[0]?.id ?? ""
   );
   const [editingWalkId, setEditingWalkId] = useState<string | null>(null);
-  const [patternFilter, setPatternFilter] = useState<"all" | PresetPatternId>("all");
-  const [pendingDeleteWalk, setPendingDeleteWalk] = useState<WalkInput | null>(null);
+  const [patternFilter, setPatternFilter] = useState<"all" | PresetPatternId>(
+    "all"
+  );
+  const [pendingDeleteWalk, setPendingDeleteWalk] = useState<WalkInput | null>(
+    null
+  );
   const confirmDialogRef = useRef<HTMLDialogElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const confirmDialogTitleId = useId();
-  const stepsInputId = useId();
-  const stepsHintId = useId();
-  const plannedFareInputId = useId();
-  const fareRateInputId = useId();
   const quickRewardAmountId = useId();
 
+  // Add-walk form state
   const [title, setTitle] = useState("週末ウォーク");
   const [distanceKm, setDistanceKm] = useState(8.5);
   const [plannedFareYen, setPlannedFareYen] = useState(() =>
@@ -121,7 +137,7 @@ export function App() {
   const [durationMinutes, setDurationMinutes] = useState(110);
   const [detourCount, setDetourCount] = useState(2);
 
-  // Live reward expense logger state
+  // Quick reward spend state
   const [liveRewardAmount, setLiveRewardAmount] = useState<string>("500");
   const [liveBalanceMessage, setLiveBalanceMessage] = useState<string>("");
 
@@ -146,7 +162,6 @@ export function App() {
   }, [activeTrack]);
 
   useEffect(() => {
-    // React の autoFocus は HTML autofocus 属性を出力しないため、ネイティブ showModal() の初期フォーカス用に付与する
     cancelButtonRef.current?.setAttribute("autofocus", "");
   }, []);
 
@@ -156,6 +171,14 @@ export function App() {
       dialog.showModal();
     }
   }, [pendingDeleteWalk]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeWalks = isSampleMode ? sampleWalks : walks;
 
@@ -179,18 +202,18 @@ export function App() {
 
   const moodMessage = useMemo(() => {
     if (activeWalks.length === 0) {
-      return { icon: "👟", text: "最初のおさんぽを記録してみよう！" };
+      return { icon: "👟", text: "最初のおさんぽを記録しよう" };
     }
     if (summary.rewardRemainingYen >= 1000) {
-      return { icon: "🎉", text: "たっぷりご褒美タイムいけそう！" };
+      return { icon: "🎉", text: "たっぷりご褒美いけそう！" };
     }
     if (summary.rewardRemainingYen >= 500) {
-      return { icon: "🍰", text: "プチご褒美OK！カフェやパン屋さんへ" };
+      return { icon: "🍰", text: "カフェやパン屋さんOK！" };
     }
     if (summary.distanceKm >= 5) {
       return { icon: "🌿", text: "いい距離歩いた！気分リフレッシュ" };
     }
-    return { icon: "🚶", text: "少しずつご褒美をためていこう" };
+    return { icon: "🚶", text: "コツコツご褒美ためよう" };
   }, [activeWalks.length, summary.rewardRemainingYen, summary.distanceKm]);
 
   const primaryTargetWalk = useMemo(() => {
@@ -204,9 +227,25 @@ export function App() {
   );
 
   const draftSavedFareYen = useMemo(
-    () => Math.max(0, (Number(plannedFareYen) || 0) - (Number(actualFareYen) || 0)),
+    () =>
+      Math.max(0, (Number(plannedFareYen) || 0) - (Number(actualFareYen) || 0)),
     [plannedFareYen, actualFareYen]
   );
+
+  const pendingQuickPicks = useMemo(
+    () => getPendingQuickPicks(quickPicks),
+    [quickPicks]
+  );
+
+  const unreviewedImportedWalks = useMemo(
+    () => activeWalks.filter((w) => w.needsCostReview),
+    [activeWalks]
+  );
+
+  const switchTab = (next: AppTab) => {
+    setActiveTab(next);
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
 
   const handleDistanceChange = (nextDistance: number) => {
     setDistanceKm(nextDistance);
@@ -214,7 +253,9 @@ export function App() {
       setSteps(estimateStepsFromKm(nextDistance));
     }
     if (!isPlannedFareManual) {
-      setPlannedFareYen(estimateFareFromKm(nextDistance, settings.farePerKmYen));
+      setPlannedFareYen(
+        estimateFareFromKm(nextDistance, settings.farePerKmYen)
+      );
     }
   };
 
@@ -229,12 +270,14 @@ export function App() {
   };
 
   const handleFarePerKmChange = (nextRate: number) => {
-    const clamped = Math.max(1, Math.min(2000, Math.round(Number(nextRate) || 0)));
+    const clamped = Math.max(
+      1,
+      Math.min(2000, Math.round(Number(nextRate) || 0))
+    );
     setSettings((prev) => ({ ...prev, farePerKmYen: clamped }));
     if (!isPlannedFareManual) {
       setPlannedFareYen(estimateFareFromKm(distanceKm, clamped));
     }
-    // Keep auto-estimated walks (`needsCostReview: true`) synced with the new per-km rate
     setWalks((prev) =>
       prev.map((w) =>
         w.needsCostReview && w.distanceKm > 0
@@ -259,30 +302,18 @@ export function App() {
     setMode("single");
   };
 
-  const pendingQuickPicks = useMemo(
-    () => getPendingQuickPicks(quickPicks),
-    [quickPicks]
-  );
-
-  const unreviewedImportedWalks = useMemo(
-    () => activeWalks.filter((w) => w.needsCostReview),
-    [activeWalks]
-  );
-
-  useEffect(() => {
-    return () => {
-      if (highlightTimerRef.current !== null) {
-        window.clearTimeout(highlightTimerRef.current);
-      }
-    };
-  }, []);
-
   const handleJumpToPendingQuickPicks = async () => {
-    const el = quickPickSectionRef.current;
-    if (!el) return;
+    setActiveTab("walk");
     const reqId = ++scrollRequestIdRef.current;
-    await scrollIntoViewAsync(el, { block: "start" });
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => resolve());
+    });
     if (reqId !== scrollRequestIdRef.current) return;
+    const el = quickPickSectionRef.current;
+    if (el) {
+      await scrollIntoViewAsync(el, { block: "start" });
+      if (reqId !== scrollRequestIdRef.current) return;
+    }
     setQuickPickFocusTrigger((n) => n + 1);
   };
 
@@ -290,6 +321,8 @@ export function App() {
     walkId: string,
     options?: { openEditor?: boolean }
   ) => {
+    setActiveTab("logs");
+    setLogsView("list");
     setSelectedWalkId(walkId);
     setMode("single");
     if (options?.openEditor) {
@@ -297,9 +330,10 @@ export function App() {
     }
 
     const reqId = ++scrollRequestIdRef.current;
-    // Wait a tick so React flushes newly mounted card/editor DOM nodes
     await new Promise<void>((resolve) => {
-      window.requestAnimationFrame(() => resolve());
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => resolve());
+      });
     });
     if (reqId !== scrollRequestIdRef.current) return;
 
@@ -326,13 +360,8 @@ export function App() {
     focusTarget.focus({ preventScroll: true });
   };
 
-  const handleFocusRewards = async () => {
-    const section = rewardsSectionRef.current;
-    if (!section) return;
-    const reqId = ++scrollRequestIdRef.current;
-    await scrollIntoViewAsync(section, { block: "start" });
-    if (reqId !== scrollRequestIdRef.current) return;
-    rewardsHeadingRef.current?.focus({ preventScroll: true });
+  const handleFocusRewards = () => {
+    switchTab("rewards");
   };
 
   const handleQuickPickAdd = (category: QuickPickCategory, memo: string) => {
@@ -353,12 +382,7 @@ export function App() {
     setPlannedFareYen(estimateFareFromKm(measuredKm, settings.farePerKmYen));
     setIsPlannedFareManual(false);
     setDraftTrackPoints(trackPoints);
-    walkFormSectionRef.current?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-      block: "start",
-    });
+    setIsAddDialogOpen(true);
   };
 
   const handleQuickPickConfirm = (params: {
@@ -381,7 +405,9 @@ export function App() {
     }
 
     if (result.draftRewardDeltaYen > 0) {
-      setRewardSpentYen((prev) => (Number(prev) || 0) + result.draftRewardDeltaYen);
+      setRewardSpentYen(
+        (prev) => (Number(prev) || 0) + result.draftRewardDeltaYen
+      );
     }
     if (result.draftSustenanceDeltaYen > 0) {
       setSustenanceCostYen(
@@ -502,7 +528,8 @@ export function App() {
         const wasAutoFare =
           w.needsCostReview ||
           w.plannedFareYen === 0 ||
-          w.plannedFareYen === estimateFareFromKm(w.distanceKm, settings.farePerKmYen);
+          w.plannedFareYen ===
+            estimateFareFromKm(w.distanceKm, settings.farePerKmYen);
         const nextPlannedFare =
           includeDistanceAndTrack && questKm !== null && wasAutoFare
             ? estimateFareFromKm(questKm, settings.farePerKmYen)
@@ -551,6 +578,7 @@ export function App() {
         setActiveTrack(candidate.trackPoints);
       }
     }
+    setIsAddDialogOpen(true);
   };
 
   const handleDetachQuestFromWalk = (walkId: string) => {
@@ -581,7 +609,9 @@ export function App() {
 
     const updater = (prev: WalkInput[]) =>
       prev.map((w) =>
-        w.id === primaryTargetWalk.id ? applyExpenseToWalk(w, "reward", amount) : w
+        w.id === primaryTargetWalk.id
+          ? applyExpenseToWalk(w, "reward", amount)
+          : w
       );
 
     if (isSampleMode) {
@@ -592,7 +622,7 @@ export function App() {
 
     const nextRemaining = summary.rewardRemainingYen - amount;
     setLiveBalanceMessage(
-      `「${primaryTargetWalk.title}」にご褒美支出 ${amount.toLocaleString()}円 を反映しました（残余枠：${nextRemaining.toLocaleString()}円）`
+      `${amount.toLocaleString()}円を引きました（残り ${nextRemaining.toLocaleString()}円）`
     );
   };
 
@@ -629,11 +659,15 @@ export function App() {
     setIsPlannedFareManual(false);
     setDraftTrackPoints([]);
     setDraftQuestHandoff(null);
+    setIsAddDialogOpen(false);
+    switchTab("rewards");
   };
 
   const handleIncrementDetour = (walkId: string) => {
     const updater = (prev: WalkInput[]) =>
-      prev.map((w) => (w.id === walkId ? { ...w, detourCount: w.detourCount + 1 } : w));
+      prev.map((w) =>
+        w.id === walkId ? { ...w, detourCount: w.detourCount + 1 } : w
+      );
     if (isSampleMode) {
       setSampleWalks(updater);
     } else {
@@ -683,724 +717,849 @@ export function App() {
     setPendingDeleteWalk(null);
   };
 
+  const spentRatioPct =
+    summary.grossSavedFareYen > 0
+      ? Math.min(
+          100,
+          Math.round((summary.rewardSpentYen / summary.grossSavedFareYen) * 100)
+        )
+      : 0;
+
   return (
-    <main className="app-shell">
-      <header className="hero-header">
-        <div>
-          <div className="hero-eyebrow">
-            <span aria-hidden="true">🌿</span>
-            <span>週末おさんぽ＆ご褒美手帳</span>
-          </div>
-          <h1 className="hero-title">
-            <span aria-hidden="true">🚶 </span>さんぽご褒美シミュレータ
-          </h1>
-          <p className="hero-subtitle">
-            歩いたぶんだけ、ご褒美がたまる！水分・飴・グミなどの補給コストは別枠なので、ご褒美枠は減りません。
-          </p>
-          <p className="hero-privacy-note">
-            <span aria-hidden="true">🔒</span>
-            <span>
-              記録はこのスマホやパソコンの中だけで完結し、外部サーバーへデータが送信されることはありません。
+    <div className="app-frame">
+      {/* Compact Sticky App Bar */}
+      <header className="top-bar">
+        <div className="top-bar-inner">
+          <div className="brand-title">
+            <span className="brand-icon" aria-hidden="true">
+              🚶
             </span>
-          </p>
-        </div>
-        <div className="hero-mood-pill" role="status" aria-live="polite">
-          <span aria-hidden="true">{moodMessage.icon}</span>
-          <span>{moodMessage.text}</span>
+            <h1 className="brand-name">さんぽご褒美</h1>
+          </div>
+
+          <div className="top-bar-actions">
+            <button
+              type="button"
+              className="top-add-btn"
+              onClick={() => setIsAddDialogOpen(true)}
+            >
+              <span aria-hidden="true">＋</span>
+              <span>追加</span>
+            </button>
+            <button
+              type="button"
+              className="top-icon-btn"
+              onClick={() => setIsSettingsOpen(true)}
+              aria-label={`設定を開く（現在 ${settings.farePerKmYen}円/km）`}
+              title="設定・サンプル表示"
+            >
+              <span aria-hidden="true">⚙️</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {pendingQuickPicks.length > 0 && (
-        <div className="pending-badge-banner" role="status" aria-live="polite">
-          <div className="pending-badge-text">
-            <span className="pending-badge-count" aria-hidden="true">
-              {pendingQuickPicks.length}
-            </span>
-            <span>
-              <strong>未入力のポチッが {pendingQuickPicks.length} 件</strong>
-              あります。休憩中や帰宅後に金額を確定しましょう。
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              void handleJumpToPendingQuickPicks();
-            }}
-            className="pending-badge-jump-button"
-          >
-            金額を入力する ↓
-          </button>
-        </div>
-      )}
-
-      {unreviewedImportedWalks.length > 0 && (
-        <div className="review-reminder-banner" role="status" aria-live="polite">
-          <div className="pending-badge-text">
-            <span className="review-badge-count" aria-hidden="true">
-              {unreviewedImportedWalks.length}
-            </span>
-            <span>
-              <strong>
-                金額が目安のままの取込記録が {unreviewedImportedWalks.length} 件
-              </strong>
-              あります。空いた時間に運賃や「補給・ご褒美」を書き込めます。
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              void handleFocusWalk(unreviewedImportedWalks[0].id, {
-                openEditor: true,
-              });
-            }}
-            className="review-reminder-jump-button"
-          >
-            金額を書き込む ↓
-          </button>
-        </div>
-      )}
-
-      {isSampleMode && (
-        <div className="sample-mode-banner" role="status" aria-live="polite">
-          <div className="sample-mode-text">
-            <span aria-hidden="true">👀</span>
-            <span>
-              <strong>サンプルデータを表示中（{sampleWalks.length}件）</strong>
-              　自分の記録には影響しません。
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={handleExitSampleMode}
-            className="primary-button sample-exit-button"
-          >
-            自分の記録に戻る（{walks.length}件）
-          </button>
-        </div>
-      )}
-
-      <section className="control-bar" aria-label="表示切替">
-        <div className="segmented-control" role="group" aria-label="集計モード">
-          <button
-            type="button"
-            onClick={() => setMode("single")}
-            className={`pill-button${mode === "single" ? " is-active" : ""}`}
-            aria-pressed={mode === "single"}
-          >
-            単発表示
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("cumulative")}
-            className={`pill-button${mode === "cumulative" ? " is-active" : ""}`}
-            aria-pressed={mode === "cumulative"}
-          >
-            累積表示（全 {activeWalks.length} 件）
-          </button>
-        </div>
-
-        {mode === "single" &&
-          (activeWalks.length > 0 ? (
-            <select
-              className="walk-select"
-              value={selectedWalkId}
-              onChange={(e) => setSelectedWalkId(e.target.value)}
-              aria-label="対象ウォーク選択"
-            >
-              {activeWalks.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.date} — {w.title}（{w.distanceKm}km）
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="summary-meta">記録がありません</span>
-          ))}
-
-        {isSampleMode ? (
-          <button type="button" onClick={handleExitSampleMode} className="ghost-button">
-            自分の記録に戻る
-          </button>
-        ) : (
-          <button type="button" onClick={handleEnterSampleMode} className="ghost-button">
-            サンプルを見る
-          </button>
-        )}
-      </section>
-
-      <section className="summary-grid" aria-label="集計サマリー">
-        <div className="summary-card summary-card--fare">
-          <div className="summary-label">
-            <span aria-hidden="true">🚃</span>
-            <span>浮いた交通費（グロス）</span>
-          </div>
-          <strong className="summary-value">
-            {summary.grossSavedFareYen.toLocaleString()} 円
-          </strong>
-          <div className="summary-meta">歩いたおかげで節約できた運賃</div>
-        </div>
-
-        <div className="summary-card summary-card--reward">
-          <div className="summary-label">
-            <span aria-hidden="true">🍰</span>
-            <span>ご褒美に使える残余枠</span>
-          </div>
-          <strong className="summary-value">
-            {summary.rewardRemainingYen.toLocaleString()} 円
-          </strong>
-          <div className="summary-meta">
-            使用済みご褒美: {summary.rewardSpentYen.toLocaleString()} 円
-          </div>
-        </div>
-
-        <div className="summary-card summary-card--sustenance">
-          <div className="summary-label">
-            <span aria-hidden="true">💧</span>
-            <span>補給コスト（別枠）</span>
-          </div>
-          <strong className="summary-value">
-            {summary.sustenanceCostYen.toLocaleString()} 円
-          </strong>
-          <div className="summary-meta">水分・飴・グミ等（減額対象外）</div>
-        </div>
-
-        <div className="summary-card summary-card--walk">
-          <div className="summary-label">
-            <span aria-hidden="true">👟</span>
-            <span>歩数・距離・寄り道</span>
-          </div>
-          <strong className="summary-value summary-value--compact">
-            {summary.totalSteps.toLocaleString()} 歩
-          </strong>
-          <div className="summary-meta">
-            {summary.distanceKm} km / {summary.durationMinutes} 分 ・{" "}
-            <span aria-hidden="true">📍 </span>寄り道 {summary.detourCount} 件
-          </div>
-        </div>
-      </section>
-
-      <QuickPickPanel
-        items={quickPicks}
-        walks={activeWalks}
-        defaultTargetWalkId={primaryTargetWalk?.id ?? DRAFT_WALK_TARGET_ID}
-        sectionRef={quickPickSectionRef}
-        focusTrigger={quickPickFocusTrigger}
-        onQuickAdd={handleQuickPickAdd}
-        onConfirm={handleQuickPickConfirm}
-        onDelete={handleQuickPickDelete}
-      />
-
-      <section
-        ref={rewardsSectionRef}
-        className="section-block"
-        aria-label="ご褒美換算パターン"
-      >
-        <div className="section-header">
-          <h2
-            ref={rewardsHeadingRef}
-            tabIndex={-1}
-            className="section-title"
-          >
-            <span aria-hidden="true">🎁</span>
-            <span>ご褒美換算パターン</span>
-          </h2>
-          <div className="filter-pills" role="group" aria-label="パターン絞り込み">
-            {(["all", "instant", "accumulate", "distance_linked"] as const).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPatternFilter(p)}
-                className={`filter-pill${patternFilter === p ? " is-active" : ""}`}
-                aria-pressed={patternFilter === p}
-              >
-                <span aria-hidden="true">
-                  {p === "all" ? "✨ " : `${PATTERN_ICONS[p]} `}
-                </span>
-                {p === "all" ? "すべて" : PATTERN_LABELS[p]}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {primaryTargetWalk && (
-          <form onSubmit={handleApplyLiveRewardSpend} className="live-reward-bar">
-            <div className="live-reward-bar-info">
-              <label htmlFor={quickRewardAmountId} className="live-reward-bar-title">
-                <span aria-hidden="true">🍰</span>
-                <span>ご褒美支出を今すぐ記録（換算カードとリアルタイム連動）</span>
-              </label>
-              <span className="live-reward-bar-target">
-                反映先：{primaryTargetWalk.date}「{primaryTargetWalk.title}」
-              </span>
-            </div>
-            <div className="live-reward-bar-controls">
-              <div className="quick-amount-chips" role="group" aria-label="よく使うご褒美金額">
-                {[300, 500, 800, 1000].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className={`quick-chip${Number(liveRewardAmount) === preset ? " is-active" : ""}`}
-                    onClick={() => setLiveRewardAmount(String(preset))}
-                  >
-                    {preset.toLocaleString()}円
-                  </button>
-                ))}
-              </div>
-              <div className="live-reward-input-group">
-                <input
-                  id={quickRewardAmountId}
-                  type="number"
-                  min={1}
-                  step={10}
-                  value={liveRewardAmount}
-                  onChange={(e) => setLiveRewardAmount(e.target.value)}
-                  className="live-reward-input"
-                  aria-label="ご褒美に使った金額（円）"
-                />
-                <span className="live-reward-unit">円</span>
-                <button type="submit" className="reward-action-button">
-                  使った分を反映
-                </button>
-              </div>
-            </div>
-            {liveBalanceMessage && (
-              <p className="live-reward-feedback" role="status" aria-live="polite">
-                {liveBalanceMessage}
-              </p>
-            )}
-          </form>
-        )}
-
-        <div className="rules-grid">
-          {evaluatedRules.map(({ rule, displayValue, integerUnits, remainderToNext }) => {
-            const maxStep = rule.unitAmount > 0 ? rule.unitAmount : 1;
-            const currentStep = Math.max(0, Math.min(maxStep, maxStep - remainderToNext));
-            const progressPct = Math.round((currentStep / maxStep) * 100);
-            const nextUnitLabel = rule.basis === "fare" ? "円" : "km";
-
-            return (
-              <article key={rule.id} className={`rule-card rule-card--${rule.pattern}`}>
-                <div className="rule-card-top">
-                  <span className="rule-badge">
-                    <span aria-hidden="true">{PATTERN_ICONS[rule.pattern]}</span>
-                    <span>{PATTERN_LABELS[rule.pattern]}</span>
-                  </span>
-                  {integerUnits > 0 && (
-                    <span className="rule-achieved-tag">{integerUnits} 達成!</span>
-                  )}
-                </div>
-
-                <div className="rule-name">{rule.name}</div>
-
-                <div className="rule-value-row">
-                  <span className="rule-value">{displayValue}</span>
-                  <span className="rule-unit">{rule.unitLabel}</span>
-                </div>
-
-                <div className="rule-progress-wrap">
-                  <progress
-                    className="rule-progress"
-                    max={maxStep}
-                    value={currentStep}
-                    aria-label={`${rule.name}の次の1単位までの進捗（${progressPct}%）`}
-                  />
-                  <div className="rule-next">
-                    次の1単位まであと{" "}
-                    <strong>
-                      {remainderToNext} {nextUnitLabel}
-                    </strong>{" "}
-                    （{progressPct}%）
-                  </div>
-                </div>
-
-                <p className="rule-description">{rule.description}</p>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      <WalkMap
-        activeTrack={activeTrack}
-        selectedWalkTrack={primaryTargetWalk?.trackPoints ?? []}
-        selectedWalkTitle={primaryTargetWalk?.title}
-        farePerKmYen={settings.farePerKmYen}
-        onChangeActiveTrack={setActiveTrack}
-        onApplyDistanceToForm={handleApplyMapDistanceToForm}
-        onCurrentLocationChange={setCurrentLocation}
-      />
-
-      <QuestsSyncPanel
-        mode={mode}
-        targetWalks={targetWalks}
-        primaryWalk={primaryTargetWalk}
-        allWalks={activeWalks}
-        rules={rules}
-        summary={summary}
-        farePerKmYen={settings.farePerKmYen}
-        onFarePerKmChange={handleFarePerKmChange}
-        draftQuestHandoff={draftQuestHandoff}
-        importFeedback={importFeedback}
-        onDismissImportFeedback={() => setImportFeedback(null)}
-        onFocusWalk={(walkId, opts) => {
-          void handleFocusWalk(walkId, opts);
-        }}
-        onFocusRewards={() => {
-          void handleFocusRewards();
-        }}
-        onImportAsNewWalk={handleImportQuestAsWalk}
-        onImportBatch={handleImportQuestBatch}
-        onAttachToWalk={handleAttachQuestToWalk}
-        onApplyToDraft={handleApplyQuestToDraft}
-        onDetachFromWalk={handleDetachQuestFromWalk}
-      />
-
-      <WalkChart
-        walks={activeWalks}
-        selectedWalkId={selectedWalkId}
-        onSelectWalk={handleSelectWalkFromChart}
-        onLoadSample={isSampleMode ? undefined : handleEnterSampleMode}
-      />
-
-      <section
-        ref={walkFormSectionRef}
-        className="panel-card"
-        aria-label="ウォーク記録を追加"
-      >
-        <h2 className="section-title">
-          <span aria-hidden="true">✍️</span>
-          <span>さんぽ記録を追加</span>
-        </h2>
-        <form onSubmit={handleAddWalk} className="walk-form">
-          <label className="walk-field">
-            <span className="walk-field-label">タイトル</span>
-            <input value={title} onChange={(e) => setTitle(e.target.value)} />
-          </label>
-          <label className="walk-field">
-            <span className="walk-field-label">距離（km）</span>
-            <input
-              type="number"
-              step="0.1"
-              min={0}
-              value={distanceKm}
-              onChange={(e) => handleDistanceChange(Number(e.target.value))}
-            />
-          </label>
-          <div className="walk-field">
-            <div className="walk-field-label walk-field-label--with-action">
-              <label htmlFor={plannedFareInputId}>想定運賃（円）</label>
-              {isPlannedFareManual ? (
-                <button
-                  type="button"
-                  className="inline-reset-link"
-                  onClick={handleResetPlannedFareEstimate}
-                >
-                  自動計算に戻す（{draftEstimatedFareYen.toLocaleString()}円）
-                </button>
-              ) : (
-                <span className="auto-draft-tag">距離から自動計算</span>
-              )}
-            </div>
-            <input
-              id={plannedFareInputId}
-              type="number"
-              min={0}
-              value={plannedFareYen}
-              onChange={(e) => handlePlannedFareChange(Number(e.target.value))}
-            />
-          </div>
-          <label className="walk-field" htmlFor={fareRateInputId}>
-            <span className="walk-field-label">1kmあたり換算単価（円/km）</span>
-            <input
-              id={fareRateInputId}
-              type="number"
-              min={1}
-              max={2000}
-              step={5}
-              value={settings.farePerKmYen}
-              onChange={(e) => handleFarePerKmChange(Number(e.target.value))}
-            />
-          </label>
-          <label className="walk-field">
-            <span className="walk-field-label">実支払運賃（円）</span>
-            <input
-              type="number"
-              min={0}
-              value={actualFareYen}
-              onChange={(e) => setActualFareYen(Number(e.target.value))}
-            />
-          </label>
-          <label className="walk-field">
-            <span className="walk-field-label">補給：水分・飴・グミ（円）</span>
-            <input
-              type="number"
-              min={0}
-              value={sustenanceCostYen}
-              onChange={(e) => setSustenanceCostYen(Number(e.target.value))}
-            />
-          </label>
-          <label className="walk-field">
-            <span className="walk-field-label">ご褒美支出（円）</span>
-            <input
-              type="number"
-              min={0}
-              value={rewardSpentYen}
-              onChange={(e) => setRewardSpentYen(Number(e.target.value))}
-            />
-          </label>
-          <div className="walk-field">
-            <div className="walk-field-label walk-field-label--with-action">
-              <label htmlFor={stepsInputId}>歩数（歩）</label>
-              {isStepsManual && (
-                <button
-                  type="button"
-                  className="inline-reset-link"
-                  onClick={handleResetStepsEstimate}
-                >
-                  目安に戻す
-                </button>
-              )}
-            </div>
-            <input
-              id={stepsInputId}
-              type="number"
-              min={0}
-              step={100}
-              value={steps}
-              aria-describedby={stepsHintId}
-              onChange={(e) => handleStepsChange(Number(e.target.value))}
-            />
-          </div>
-          <label className="walk-field">
-            <span className="walk-field-label">時間（分）</span>
-            <input
-              type="number"
-              min={0}
-              value={durationMinutes}
-              onChange={(e) => setDurationMinutes(Number(e.target.value))}
-            />
-          </label>
-          <label className="walk-field">
-            <span className="walk-field-label">寄り道・発見数</span>
-            <input
-              type="number"
-              min={0}
-              value={detourCount}
-              onChange={(e) => setDetourCount(Number(e.target.value))}
-            />
-          </label>
-          <div className="walk-form-submit">
-            <button type="submit" className="primary-button">
-              <span aria-hidden="true">＋ </span>記録を追加する
-            </button>
-            <div className="form-hint-group">
-              <span className="form-draft-preview">
-                浮いた交通費の下書き目安：<strong>{draftSavedFareYen.toLocaleString()} 円</strong>
-                （想定 {Number(plannedFareYen || 0).toLocaleString()}円 − 実支払{" "}
-                {Number(actualFareYen || 0).toLocaleString()}円）
-              </span>
-              <span id={stepsHintId} className="form-hint">
-                ※ 想定運賃（1km ≈ {settings.farePerKmYen}円）と歩数（1km ≈ 1,400歩）は距離から自動下書きされ、手入力で微調整できます。
-              </span>
-            </div>
-          </div>
-        </form>
-      </section>
-
-      <section className="section-block" aria-label="記録一覧">
-        <div className="section-header">
-          <h2 className="section-title">
-            <span aria-hidden="true">🗺️</span>
-            <span>
-              {isSampleMode ? "サンプルのおさんぽログ" : "おさんぽログ"}（{activeWalks.length} 件）
-            </span>
-          </h2>
-        </div>
-
-        {activeWalks.length === 0 ? (
-          <div className="empty-state">
-            <p style={{ margin: "0 0 12px" }}>
-              {isSampleMode
-                ? "サンプルをすべて削除しました。自分の記録に戻るか、もう一度サンプルを読み込めます。"
-                : "まだ記録がありません。上のフォームからさんぽを記録するか、サンプルデータで動きを試せます。"}
-            </p>
+      <main className="app-shell">
+        {/* Sample Mode Compact Strip */}
+        {isSampleMode && (
+          <div className="context-notice is-sample" role="status">
+            <span>👀 サンプル表示中（{sampleWalks.length}件）</span>
             <button
               type="button"
-              onClick={isSampleMode ? handleExitSampleMode : handleEnterSampleMode}
-              className="secondary-button"
+              className="context-notice-action"
+              onClick={handleExitSampleMode}
             >
-              {isSampleMode ? "自分の記録に戻る" : "サンプルを見る"}
+              自分のおさんぽへ ({walks.length})
             </button>
           </div>
-        ) : (
-          <ul className="walk-log-list">
-            {activeWalks.map((w) => {
-              const saved = Math.max(0, w.plannedFareYen - w.actualFareYen);
-              const isSelected = mode === "single" && w.id === selectedWalkId;
-              const isEditing = editingWalkId === w.id;
-              const editPanelId = `walk-edit-${w.id}`;
-              const walkMemo = w.memo?.trim() || w.questHandoff?.memo?.trim() || "";
-              const isFromQuests =
-                w.sourceApp === "sanpo-quests" || Boolean(w.questHandoff);
-              return (
-                <li
-                  key={w.id}
-                  ref={(node) => {
-                    if (node) {
-                      walkItemRefs.current.set(w.id, node);
-                    } else {
-                      walkItemRefs.current.delete(w.id);
-                    }
-                  }}
-                  tabIndex={-1}
-                  className={`walk-log-item${isSelected ? " is-selected" : ""}${w.needsCostReview ? " needs-review" : ""}${highlightedWalkId === w.id ? " is-just-focused" : ""}`}
+        )}
+
+        {/* Scope Selector (Single vs Cumulative) */}
+        {activeWalks.length > 0 && (
+          <section className="scope-bar" aria-label="集計対象の切替">
+            <div className="scope-toggle" role="group" aria-label="集計モード">
+              <button
+                type="button"
+                className={`scope-btn${mode === "single" ? " is-active" : ""}`}
+                aria-pressed={mode === "single"}
+                onClick={() => setMode("single")}
+              >
+                単発
+              </button>
+              <button
+                type="button"
+                className={`scope-btn${mode === "cumulative" ? " is-active" : ""}`}
+                aria-pressed={mode === "cumulative"}
+                onClick={() => setMode("cumulative")}
+              >
+                累計 ({activeWalks.length})
+              </button>
+            </div>
+
+            {mode === "single" ? (
+              <select
+                className="scope-select"
+                value={primaryTargetWalk?.id ?? ""}
+                onChange={(e) => setSelectedWalkId(e.target.value)}
+                aria-label="表示するおさんぽを選択"
+              >
+                {activeWalks.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.date.slice(5)} {w.title}（{w.distanceKm}km）
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="scope-cumulative-label">
+                全 {activeWalks.length} 回のおさんぽを合算中
+              </span>
+            )}
+          </section>
+        )}
+
+        {/* Actionable Attention Chips (Compact, Non-Stacking) */}
+        {(pendingQuickPicks.length > 0 || unreviewedImportedWalks.length > 0) && (
+          <div className="attention-strip" role="status" aria-live="polite">
+            {pendingQuickPicks.length > 0 && (
+              <button
+                type="button"
+                className="attention-chip attention-chip--pick"
+                onClick={() => {
+                  void handleJumpToPendingQuickPicks();
+                }}
+              >
+                <span aria-hidden="true">🏷️</span>
+                <span>未入力ポチッ {pendingQuickPicks.length}件</span>
+                <span aria-hidden="true">›</span>
+              </button>
+            )}
+            {unreviewedImportedWalks.length > 0 && (
+              <button
+                type="button"
+                className="attention-chip attention-chip--review"
+                onClick={() => {
+                  void handleFocusWalk(unreviewedImportedWalks[0].id, {
+                    openEditor: true,
+                  });
+                }}
+              >
+                <span aria-hidden="true">📝</span>
+                <span>金額目安のまま {unreviewedImportedWalks.length}件</span>
+                <span aria-hidden="true">›</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ============================================================
+            TAB 1: REWARDS (HOME / DASHBOARD)
+           ============================================================ */}
+        {activeTab === "rewards" && (
+          <div className="tab-view">
+            {activeWalks.length === 0 ? (
+              <section className="onboarding-card" aria-label="はじめに">
+                <div className="onboarding-emoji" aria-hidden="true">
+                  🚶🍰
+                </div>
+                <h2 className="onboarding-title">
+                  歩いたぶんだけ、ご褒美がたまる
+                </h2>
+                <p className="onboarding-desc">
+                  浮いた交通費がそのままご褒美枠に。水分・飴などの補給コストは別枠なので、ご褒美枠は減りません。
+                </p>
+                <div className="onboarding-actions">
+                  <button
+                    type="button"
+                    className="primary-button onboarding-primary"
+                    onClick={() => setIsAddDialogOpen(true)}
+                  >
+                    ＋ 最初のおさんぽを追加する
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={handleEnterSampleMode}
+                  >
+                    👀 サンプルで動きを試す
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <>
+                {/* Main Budget Formula Hero Card */}
+                <section className="budget-hero" aria-label="ご褒美収支サマリー">
+                  <div className="budget-hero-top">
+                    <span className="budget-hero-label">いま使えるご褒美</span>
+                    <span className="budget-mood-badge" role="status">
+                      <span aria-hidden="true">{moodMessage.icon}</span>
+                      <span>{moodMessage.text}</span>
+                    </span>
+                  </div>
+
+                  <div className="budget-hero-amount">
+                    <strong className="budget-number">
+                      {summary.rewardRemainingYen.toLocaleString()}
+                    </strong>
+                    <span className="budget-yen">円</span>
+                  </div>
+
+                  {/* Visual Formula: Saved - Spent = Remaining */}
+                  <div className="budget-formula">
+                    <div className="budget-formula-track" aria-hidden="true">
+                      <div
+                        className="budget-formula-spent"
+                        style={{ width: `${spentRatioPct}%` }}
+                      />
+                    </div>
+                    <div className="budget-formula-row">
+                      <span>
+                        🚃 浮いた交通費{" "}
+                        <strong>
+                          {summary.grossSavedFareYen.toLocaleString()}円
+                        </strong>
+                      </span>
+                      <span>
+                        − 🍰 使用済み{" "}
+                        <strong>
+                          {summary.rewardSpentYen.toLocaleString()}円
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Quick Spend Action (Expandable to reduce visual clutter) */}
+                  {primaryTargetWalk && (
+                    <div className="budget-spend-wrap">
+                      <button
+                        type="button"
+                        className={`budget-spend-toggle${isSpendOpen ? " is-open" : ""}`}
+                        aria-expanded={isSpendOpen}
+                        onClick={() => {
+                          setIsSpendOpen((prev) => !prev);
+                          setLiveBalanceMessage("");
+                        }}
+                      >
+                        <span>🍰 ご褒美を使った分を引く</span>
+                        <span className="budget-spend-chevron" aria-hidden="true">
+                          {isSpendOpen ? "▲" : "▼"}
+                        </span>
+                      </button>
+
+                      {isSpendOpen && (
+                        <form
+                          onSubmit={handleApplyLiveRewardSpend}
+                          className="budget-spend-drawer"
+                        >
+                          <div className="budget-spend-target">
+                            反映先：{primaryTargetWalk.date.slice(5)}「
+                            {primaryTargetWalk.title}」
+                          </div>
+                          <div
+                            className="quick-amount-chips"
+                            role="group"
+                            aria-label="よく使う金額"
+                          >
+                            {[300, 500, 800, 1000].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className={`quick-chip${Number(liveRewardAmount) === preset ? " is-active" : ""}`}
+                                onClick={() =>
+                                  setLiveRewardAmount(String(preset))
+                                }
+                              >
+                                {preset.toLocaleString()}円
+                              </button>
+                            ))}
+                          </div>
+                          <div className="budget-spend-input-row">
+                            <input
+                              id={quickRewardAmountId}
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              step={10}
+                              value={liveRewardAmount}
+                              onChange={(e) =>
+                                setLiveRewardAmount(e.target.value)
+                              }
+                              className="live-reward-input"
+                              aria-label="ご褒美に使った金額（円）"
+                            />
+                            <span className="live-reward-unit">円</span>
+                            <button
+                              type="submit"
+                              className="reward-action-button"
+                            >
+                              反映する
+                            </button>
+                          </div>
+                          {liveBalanceMessage && (
+                            <p
+                              className="live-reward-feedback"
+                              role="status"
+                              aria-live="polite"
+                            >
+                              {liveBalanceMessage}
+                            </p>
+                          )}
+                        </form>
+                      )}
+                    </div>
+                  )}
+                </section>
+
+                {/* Two Compact Companion Cards: Separate Sustenance + Walk Stats */}
+                <section className="sub-metrics-grid" aria-label="別枠と歩行データ">
+                  <div className="sub-metric-card sub-metric-card--sustenance">
+                    <div className="sub-metric-head">
+                      <span>💧 補給（別枠）</span>
+                      <span className="sub-metric-pill">減らない</span>
+                    </div>
+                    <strong className="sub-metric-value">
+                      {summary.sustenanceCostYen.toLocaleString()} 円
+                    </strong>
+                    <div className="sub-metric-foot">水分・飴・グミなど</div>
+                  </div>
+
+                  <div className="sub-metric-card sub-metric-card--walk">
+                    <div className="sub-metric-head">
+                      <span>👟 歩いた距離</span>
+                    </div>
+                    <strong className="sub-metric-value">
+                      {summary.distanceKm} km
+                    </strong>
+                    <div className="sub-metric-foot">
+                      <span className="nowrap-chunk">
+                        {summary.totalSteps.toLocaleString()}歩
+                      </span>
+                      <span aria-hidden="true">・</span>
+                      <span className="nowrap-chunk">
+                        {summary.durationMinutes}分
+                      </span>
+                      <span aria-hidden="true">・</span>
+                      <span className="nowrap-chunk">
+                        寄り道{summary.detourCount}
+                      </span>
+                    </div>
+                  </div>
+                </section>
+              </>
+            )}
+
+            {/* Reward Conversion Rules */}
+            <section className="section-block" aria-label="ご褒美換算">
+              <div className="section-header">
+                <h2 className="section-title">
+                  <span aria-hidden="true">🎁</span>
+                  <span>ご褒美に換算すると</span>
+                </h2>
+                <div
+                  className="filter-pills"
+                  role="group"
+                  aria-label="パターン絞り込み"
                 >
-                  <div className="walk-log-row">
-                    <div className="walk-log-main">
-                      <div className="walk-log-head">
-                        <span className="walk-date-chip">{w.date}</span>
+                  {(
+                    ["all", "instant", "accumulate", "distance_linked"] as const
+                  ).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setPatternFilter(p)}
+                      className={`filter-pill${patternFilter === p ? " is-active" : ""}`}
+                      aria-pressed={patternFilter === p}
+                    >
+                      {p === "all" ? "すべて" : PATTERN_LABELS[p]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rules-list">
+                {evaluatedRules.map(
+                  ({ rule, displayValue, integerUnits, remainderToNext }) => {
+                    const maxStep = rule.unitAmount > 0 ? rule.unitAmount : 1;
+                    const currentStep = Math.max(
+                      0,
+                      Math.min(maxStep, maxStep - remainderToNext)
+                    );
+                    const progressPct = Math.round(
+                      (currentStep / maxStep) * 100
+                    );
+                    const nextUnitLabel = rule.basis === "fare" ? "円" : "km";
+
+                    return (
+                      <article
+                        key={rule.id}
+                        className={`rule-card rule-card--${rule.pattern}${integerUnits > 0 ? " is-achieved" : ""}`}
+                      >
+                        <div className="rule-card-main">
+                          <div className="rule-card-info">
+                            <div className="rule-card-tags">
+                              <span className="rule-badge">
+                                {PATTERN_ICONS[rule.pattern]}{" "}
+                                {PATTERN_FULL_LABELS[rule.pattern]}
+                              </span>
+                              {integerUnits > 0 && (
+                                <span className="rule-achieved-tag">
+                                  {integerUnits} 達成
+                                </span>
+                              )}
+                            </div>
+                            <div className="rule-name">{rule.name}</div>
+                            <p className="rule-description">
+                              {rule.description}
+                            </p>
+                          </div>
+
+                          <div className="rule-value-box">
+                            <span className="rule-value">{displayValue}</span>
+                            <span className="rule-unit">{rule.unitLabel}</span>
+                          </div>
+                        </div>
+
+                        <div className="rule-progress-wrap">
+                          <progress
+                            className="rule-progress"
+                            max={maxStep}
+                            value={currentStep}
+                            aria-label={`${rule.name}の次までの進捗（${progressPct}%）`}
+                          />
+                          <div className="rule-next">
+                            次まであと{" "}
+                            <strong>
+                              {remainderToNext} {nextUnitLabel}
+                            </strong>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  }
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* ============================================================
+            TAB 2: WALKING (QUICK PICK + MAP)
+           ============================================================ */}
+        {activeTab === "walk" && (
+          <div className="tab-view">
+            <QuickPickPanel
+              items={quickPicks}
+              walks={activeWalks}
+              defaultTargetWalkId={
+                primaryTargetWalk?.id ?? DRAFT_WALK_TARGET_ID
+              }
+              sectionRef={quickPickSectionRef}
+              focusTrigger={quickPickFocusTrigger}
+              onQuickAdd={handleQuickPickAdd}
+              onConfirm={handleQuickPickConfirm}
+              onDelete={handleQuickPickDelete}
+            />
+
+            <WalkMap
+              activeTrack={activeTrack}
+              selectedWalkTrack={primaryTargetWalk?.trackPoints ?? []}
+              selectedWalkTitle={primaryTargetWalk?.title}
+              farePerKmYen={settings.farePerKmYen}
+              onChangeActiveTrack={setActiveTrack}
+              onApplyDistanceToForm={handleApplyMapDistanceToForm}
+              onCurrentLocationChange={setCurrentLocation}
+            />
+          </div>
+        )}
+
+        {/* ============================================================
+            TAB 3: LOGS & CHART
+           ============================================================ */}
+        {activeTab === "logs" && (
+          <div className="tab-view">
+            <div className="subview-header">
+              <div
+                className="subview-switch"
+                role="group"
+                aria-label="記録の表示形式"
+              >
+                <button
+                  type="button"
+                  className={`subview-btn${logsView === "list" ? " is-active" : ""}`}
+                  aria-pressed={logsView === "list"}
+                  onClick={() => setLogsView("list")}
+                >
+                  📋 一覧（{activeWalks.length}）
+                </button>
+                <button
+                  type="button"
+                  className={`subview-btn${logsView === "chart" ? " is-active" : ""}`}
+                  aria-pressed={logsView === "chart"}
+                  onClick={() => setLogsView("chart")}
+                >
+                  📊 グラフ
+                </button>
+              </div>
+            </div>
+
+            {logsView === "chart" ? (
+              <WalkChart
+                walks={activeWalks}
+                selectedWalkId={selectedWalkId}
+                onSelectWalk={handleSelectWalkFromChart}
+                onLoadSample={isSampleMode ? undefined : handleEnterSampleMode}
+              />
+            ) : (
+              <section className="section-block" aria-label="おさんぽ履歴一覧">
+                {activeWalks.length === 0 ? (
+                  <div className="empty-state">
+                    <p className="empty-state-text">
+                      {isSampleMode
+                        ? "サンプルをすべて削除しました。自分のおさんぽに戻るか、もう一度サンプルを読み込めます。"
+                        : "まだおさんぽがありません。右上の「＋ 追加」から登録するか、サンプルで動きを試せます。"}
+                    </p>
+                    <div className="empty-state-actions">
+                      {!isSampleMode && (
                         <button
                           type="button"
-                          className="walk-log-title-button"
-                          onClick={() => {
-                            setSelectedWalkId(w.id);
-                            setMode("single");
-                          }}
+                          onClick={() => setIsAddDialogOpen(true)}
+                          className="primary-button"
                         >
-                          {w.title}
+                          ＋ おさんぽを追加する
                         </button>
-                        {isFromQuests && (
-                          <span className="walk-source-chip">
-                            <span aria-hidden="true">🧭</span>
-                            <span>sanpo-quests 取込</span>
-                          </span>
-                        )}
-                        {w.needsCostReview && (
-                          <span className="walk-review-badge">
-                            金額は目安・あとから編集OK
-                          </span>
-                        )}
-                      </div>
-                      {walkMemo && (
-                        <p className="walk-log-memo">{walkMemo}</p>
                       )}
-                      <div className="walk-log-metrics">
-                        <span className="metric-chip">
-                          <span aria-hidden="true">🚃</span>
-                          <span>
-                            浮いた運賃 {saved.toLocaleString()}円
-                            {w.needsCostReview ? "（目安）" : ""}
-                          </span>
-                        </span>
-                        <span className="metric-chip">
-                          <span aria-hidden="true">💧</span>
-                          <span>補給 {w.sustenanceCostYen.toLocaleString()}円</span>
-                        </span>
-                        {w.rewardSpentYen > 0 && (
-                          <span className="metric-chip">
-                            <span aria-hidden="true">🍰</span>
-                            <span>ご褒美 {w.rewardSpentYen.toLocaleString()}円</span>
-                          </span>
-                        )}
-                        <span className="metric-chip">
-                          <span aria-hidden="true">👣</span>
-                          <span>{w.steps.toLocaleString()} 歩</span>
-                        </span>
-                        <span className="metric-chip">
-                          <span aria-hidden="true">👟</span>
-                          <span>{w.distanceKm} km</span>
-                        </span>
-                        {w.durationMinutes > 0 && (
-                          <span className="metric-chip">
-                            <span aria-hidden="true">⏱️</span>
-                            <span>{w.durationMinutes} 分</span>
-                          </span>
-                        )}
-                        <span className="metric-chip">
-                          <span aria-hidden="true">📍</span>
-                          <span>寄り道 {w.detourCount}件</span>
-                        </span>
-                        {(w.trackPoints?.length ?? 0) >= 2 && (
-                          <span className="metric-chip">
-                            <span aria-hidden="true">🗺️</span>
-                            <span>経路 {w.trackPoints?.length}点</span>
-                          </span>
-                        )}
-                        {w.questHandoff && (
-                          <span className="metric-chip metric-chip--quest">
-                            <span aria-hidden="true">🧭</span>
-                            <span>Quests {w.questHandoff.totalScore}pt</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="walk-log-actions">
                       <button
                         type="button"
-                        aria-expanded={isEditing}
-                        aria-controls={editPanelId}
-                        onClick={() =>
-                          setEditingWalkId((curr) => (curr === w.id ? null : w.id))
+                        onClick={
+                          isSampleMode
+                            ? handleExitSampleMode
+                            : handleEnterSampleMode
                         }
-                        className={
-                          w.needsCostReview
-                            ? "edit-review-button"
-                            : "secondary-button walk-edit-toggle-button"
-                        }
+                        className="secondary-button"
                       >
-                        <span aria-hidden="true">✏️ </span>
-                        {isEditing
-                          ? "編集を閉じる"
-                          : w.needsCostReview
-                            ? "金額を書き込む"
-                            : "金額・内訳を編集"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleIncrementDetour(w.id)}
-                        className="detour-button"
-                      >
-                        <span aria-hidden="true">✨ </span>寄り道 +1
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRequestDeleteWalk(w)}
-                        aria-label={`${w.date} ${w.title} を削除`}
-                        className="delete-outline-button"
-                      >
-                        削除
+                        {isSampleMode ? "自分のおさんぽに戻る" : "サンプルを見る"}
                       </button>
                     </div>
                   </div>
-                  {isEditing && (
-                    <WalkEditForm
-                      walk={w}
-                      farePerKmYen={settings.farePerKmYen}
-                      panelId={editPanelId}
-                      onSave={handleUpdateWalk}
-                      onQuickConfirmEstimate={handleQuickConfirmEstimate}
-                      onCancel={() => setEditingWalkId(null)}
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                ) : (
+                  <ul className="walk-log-list">
+                    {activeWalks.map((w) => {
+                      const saved = Math.max(
+                        0,
+                        w.plannedFareYen - w.actualFareYen
+                      );
+                      const isSelected =
+                        mode === "single" && w.id === selectedWalkId;
+                      const isEditing = editingWalkId === w.id;
+                      const editPanelId = `walk-edit-${w.id}`;
+                      const walkMemo =
+                        w.memo?.trim() || w.questHandoff?.memo?.trim() || "";
+                      const isFromQuests =
+                        w.sourceApp === "sanpo-quests" ||
+                        Boolean(w.questHandoff);
+
+                      return (
+                        <li
+                          key={w.id}
+                          ref={(node) => {
+                            if (node) {
+                              walkItemRefs.current.set(w.id, node);
+                            } else {
+                              walkItemRefs.current.delete(w.id);
+                            }
+                          }}
+                          tabIndex={-1}
+                          className={`walk-log-item${isSelected ? " is-selected" : ""}${w.needsCostReview ? " needs-review" : ""}${highlightedWalkId === w.id ? " is-just-focused" : ""}`}
+                        >
+                          <div className="walk-card-top">
+                            <span className="walk-date-chip">{w.date}</span>
+                            {isSelected && (
+                              <span className="walk-selected-pill">選択中</span>
+                            )}
+                            {isFromQuests && (
+                              <span className="walk-source-chip">
+                                🧭 Quests
+                                {w.questHandoff
+                                  ? ` ${w.questHandoff.totalScore}pt`
+                                  : ""}
+                              </span>
+                            )}
+                            {w.needsCostReview && (
+                              <span className="walk-review-badge">
+                                金額目安
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            className="walk-log-title-button"
+                            onClick={() => {
+                              setSelectedWalkId(w.id);
+                              setMode("single");
+                            }}
+                          >
+                            {w.title}
+                          </button>
+
+                          {walkMemo && (
+                            <p className="walk-log-memo">{walkMemo}</p>
+                          )}
+
+                          {/* Primary metrics: clear visual hierarchy */}
+                          <div className="walk-card-primary-stats">
+                            <div className="walk-stat-main">
+                              <span className="walk-stat-label">浮いた交通費</span>
+                              <strong className="walk-stat-val is-fare">
+                                {saved.toLocaleString()}円
+                              </strong>
+                            </div>
+                            <div className="walk-stat-main">
+                              <span className="walk-stat-label">距離・歩数</span>
+                              <strong className="walk-stat-val">
+                                {w.distanceKm}km
+                                <small>
+                                  {" "}
+                                  ({w.steps.toLocaleString()}歩)
+                                </small>
+                              </strong>
+                            </div>
+                          </div>
+
+                          {/* Secondary metrics: subtle inline summary */}
+                          <div className="walk-card-substats">
+                            <span>💧 補給 {w.sustenanceCostYen.toLocaleString()}円</span>
+                            {w.rewardSpentYen > 0 && (
+                              <span>
+                                🍰 ご褒美 {w.rewardSpentYen.toLocaleString()}円
+                              </span>
+                            )}
+                            {w.durationMinutes > 0 && (
+                              <span>⏱️ {w.durationMinutes}分</span>
+                            )}
+                            <span>📍 寄り道 {w.detourCount}</span>
+                            {(w.trackPoints?.length ?? 0) >= 2 && (
+                              <span>🗺️ 経路あり</span>
+                            )}
+                          </div>
+
+                          <div className="walk-log-actions">
+                            <button
+                              type="button"
+                              aria-expanded={isEditing}
+                              aria-controls={editPanelId}
+                              onClick={() =>
+                                setEditingWalkId((curr) =>
+                                  curr === w.id ? null : w.id
+                                )
+                              }
+                              className={
+                                w.needsCostReview
+                                  ? "edit-review-button"
+                                  : "secondary-button walk-action-btn"
+                              }
+                            >
+                              ✏️{" "}
+                              {isEditing
+                                ? "閉じる"
+                                : w.needsCostReview
+                                  ? "金額を確定"
+                                  : "編集"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleIncrementDetour(w.id)}
+                              className="detour-button walk-action-btn"
+                            >
+                              ✨ 寄り道 +1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRequestDeleteWalk(w)}
+                              aria-label={`${w.date} ${w.title} を削除`}
+                              className="delete-outline-button walk-delete-btn"
+                            >
+                              削除
+                            </button>
+                          </div>
+
+                          {isEditing && (
+                            <WalkEditForm
+                              walk={w}
+                              farePerKmYen={settings.farePerKmYen}
+                              panelId={editPanelId}
+                              onSave={handleUpdateWalk}
+                              onQuickConfirmEstimate={
+                                handleQuickConfirmEstimate
+                              }
+                              onCancel={() => setEditingWalkId(null)}
+                            />
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+          </div>
         )}
-      </section>
 
-      <footer className="app-footer">
-        保存先：ブラウザ内ストレージ（<code>localStorage</code>）
-      </footer>
+        {/* ============================================================
+            TAB 4: SYNC & SHARE (SANPO QUESTS + NOTE SUMMARY)
+           ============================================================ */}
+        {activeTab === "sync" && (
+          <div className="tab-view">
+            <QuestsSyncPanel
+              mode={mode}
+              targetWalks={targetWalks}
+              primaryWalk={primaryTargetWalk}
+              allWalks={activeWalks}
+              rules={rules}
+              summary={summary}
+              farePerKmYen={settings.farePerKmYen}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              draftQuestHandoff={draftQuestHandoff}
+              importFeedback={importFeedback}
+              onDismissImportFeedback={() => setImportFeedback(null)}
+              onFocusWalk={(walkId, opts) => {
+                void handleFocusWalk(walkId, opts);
+              }}
+              onFocusRewards={handleFocusRewards}
+              onImportAsNewWalk={handleImportQuestAsWalk}
+              onImportBatch={handleImportQuestBatch}
+              onAttachToWalk={handleAttachQuestToWalk}
+              onApplyToDraft={handleApplyQuestToDraft}
+              onDetachFromWalk={handleDetachQuestFromWalk}
+            />
+          </div>
+        )}
+      </main>
 
+      {/* Mobile Bottom Navigation */}
+      <nav className="bottom-nav" aria-label="メインメニュー">
+        <div className="bottom-nav-inner">
+          <button
+            type="button"
+            className="bottom-nav-btn"
+            aria-current={activeTab === "rewards" ? "page" : undefined}
+            onClick={() => switchTab("rewards")}
+          >
+            <span className="bottom-nav-icon" aria-hidden="true">
+              🍰
+            </span>
+            <span className="bottom-nav-label">ご褒美</span>
+          </button>
+
+          <button
+            type="button"
+            className="bottom-nav-btn"
+            aria-current={activeTab === "walk" ? "page" : undefined}
+            onClick={() => switchTab("walk")}
+          >
+            <span className="bottom-nav-icon" aria-hidden="true">
+              🚶
+            </span>
+            <span className="bottom-nav-label">散歩中</span>
+            {pendingQuickPicks.length > 0 && (
+              <span
+                className="bottom-nav-badge"
+                aria-label={`未入力 ${pendingQuickPicks.length}件`}
+              >
+                {pendingQuickPicks.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="bottom-nav-btn"
+            aria-current={activeTab === "logs" ? "page" : undefined}
+            onClick={() => switchTab("logs")}
+          >
+            <span className="bottom-nav-icon" aria-hidden="true">
+              📖
+            </span>
+            <span className="bottom-nav-label">履歴</span>
+            {unreviewedImportedWalks.length > 0 && (
+              <span
+                className="bottom-nav-badge is-info"
+                aria-label={`確認待ち ${unreviewedImportedWalks.length}件`}
+              >
+                {unreviewedImportedWalks.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="bottom-nav-btn"
+            aria-current={activeTab === "sync" ? "page" : undefined}
+            onClick={() => switchTab("sync")}
+          >
+            <span className="bottom-nav-icon" aria-hidden="true">
+              🔗
+            </span>
+            <span className="bottom-nav-label">連携</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Add Walk Modal */}
+      <WalkAddDialog
+        open={isAddDialogOpen}
+        onClose={() => setIsAddDialogOpen(false)}
+        onSubmit={handleAddWalk}
+        title={title}
+        onTitleChange={setTitle}
+        distanceKm={distanceKm}
+        onDistanceChange={handleDistanceChange}
+        plannedFareYen={plannedFareYen}
+        isPlannedFareManual={isPlannedFareManual}
+        draftEstimatedFareYen={draftEstimatedFareYen}
+        farePerKmYen={settings.farePerKmYen}
+        onPlannedFareChange={handlePlannedFareChange}
+        onResetPlannedFareEstimate={handleResetPlannedFareEstimate}
+        actualFareYen={actualFareYen}
+        onActualFareChange={setActualFareYen}
+        sustenanceCostYen={sustenanceCostYen}
+        onSustenanceCostChange={setSustenanceCostYen}
+        rewardSpentYen={rewardSpentYen}
+        onRewardSpentChange={setRewardSpentYen}
+        steps={steps}
+        isStepsManual={isStepsManual}
+        onStepsChange={handleStepsChange}
+        onResetStepsEstimate={handleResetStepsEstimate}
+        durationMinutes={durationMinutes}
+        onDurationChange={setDurationMinutes}
+        detourCount={detourCount}
+        onDetourCountChange={setDetourCount}
+        draftSavedFareYen={draftSavedFareYen}
+        draftTrackPoints={draftTrackPoints}
+        draftQuestHandoff={draftQuestHandoff}
+      />
+
+      {/* Settings & Privacy Modal */}
+      <SettingsDialog
+        open={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        farePerKmYen={settings.farePerKmYen}
+        onFarePerKmChange={handleFarePerKmChange}
+        isSampleMode={isSampleMode}
+        myWalksCount={walks.length}
+        onEnterSampleMode={handleEnterSampleMode}
+        onExitSampleMode={handleExitSampleMode}
+      />
+
+      {/* Destructive Delete Confirmation Dialog */}
       <dialog
         ref={confirmDialogRef}
+        className="confirm-dialog"
         aria-labelledby={confirmDialogTitleId}
         onClose={handleConfirmDialogClose}
       >
-        <h2 id={confirmDialogTitleId} className="confirm-dialog-title">
-          記録を削除しますか？
-        </h2>
+        <h1 id={confirmDialogTitleId} className="confirm-dialog-title">
+          このおさんぽを削除しますか？
+        </h1>
         <p className="confirm-dialog-message">
           {pendingDeleteWalk
             ? `「${pendingDeleteWalk.date} ${pendingDeleteWalk.title}」を削除します。この操作は取り消せません。`
@@ -1420,6 +1579,6 @@ export function App() {
           </button>
         </form>
       </dialog>
-    </main>
+    </div>
   );
 }
